@@ -35,6 +35,7 @@ interface VendorPaymentConfig {
   upiId?: string;
   qrImagePath?: string;
   razorpayKeyId?: string;
+  requireCustomerPhone?: boolean;
 }
 
 interface RazorpayProof {
@@ -50,6 +51,14 @@ const getTint = (id: string) => {
   return TINTS[hash % TINTS.length];
 };
 
+// Cleans browser autofill like "+91 98765 43210" or "09876543210" into "9876543210"
+const normalizeIndianPhone = (raw: string): string => {
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
+  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
+  return digits.slice(0, 10);
+};
+
 export default function Checkout({
   vendorId,
   tableId,
@@ -61,8 +70,14 @@ export default function Checkout({
 }) {
   const { cart, updateQty, addToCart, clearCart } = useCart();
   const [menu, setMenu] = useState<MenuItem[]>([]);
-  const [customerName, setCustomerName] = useState('');
-  const [phone, setPhone] = useState('');
+
+  // Auto-fill from previous visit on this phone
+  const [customerName, setCustomerName] = useState(
+    () => localStorage.getItem('ou_customer_name') || ''
+  );
+  const [phone, setPhone] = useState(
+    () => normalizeIndianPhone(localStorage.getItem('ou_customer_phone') || '')
+  );
   const [cookNote, setCookNote] = useState('');
   const [packIt, setPackIt] = useState(false);
 
@@ -77,6 +92,9 @@ export default function Checkout({
   const [paymentMode, setPaymentMode] = useState<'RAZORPAY' | 'UPI' | 'CASH'>('CASH');
   const [vendorPayment, setVendorPayment] = useState<VendorPaymentConfig | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Strictly required by default until a vendor explicitly turns it off
+  const requirePhone = vendorPayment?.requireCustomerPhone ?? true;
 
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
 
@@ -133,7 +151,7 @@ export default function Checkout({
     return () => controller.abort();
   }, [vendorId, API_URL]);
 
-  // 🧮 Computations (Display only — backend recomputes authoritatively)
+  // Computations (Display only — backend recomputes authoritatively)
   const itemTotal = useMemo(
     () => cart.reduce((sum, item) => sum + item.price * item.qty, 0),
     [cart]
@@ -261,6 +279,7 @@ export default function Checkout({
     razorpayProof?: RazorpayProof
   ): Promise<boolean> => {
     try {
+      const cleanPhone = normalizeIndianPhone(phone);
       const finalCustomerName = cookNote.trim()
         ? `${customerName.trim()} [Note: ${cookNote.trim()}]`
         : customerName.trim();
@@ -271,7 +290,7 @@ export default function Checkout({
           ? `${tableId && tableId !== 'Counter' && tableId !== 'Table-Unknown' ? `${tableId} · ` : ''}Parcel`
           : tableId || 'Counter',
         customerName: finalCustomerName,
-        customerPhone: phone.trim() || '0000000000',
+        customerPhone: requirePhone ? cleanPhone : cleanPhone || '0000000000',
         paymentMode: finalMode,
         packIt,
         promoCode: appliedPromoCode || undefined,
@@ -293,6 +312,14 @@ export default function Checkout({
         });
         setIsSubmitting(false);
         return false;
+      }
+
+      // Remember clean name & 10-digit phone for the customer's next visit
+      if (customerName.trim()) {
+        localStorage.setItem('ou_customer_name', customerName.trim());
+      }
+      if (cleanPhone.length === 10) {
+        localStorage.setItem('ou_customer_phone', cleanPhone);
       }
 
       const verifiedTotal = typeof data.total === 'number' ? data.total : finalTotal;
@@ -336,12 +363,14 @@ export default function Checkout({
       return;
     }
 
+    const cleanPhone = normalizeIndianPhone(phone);
+
     if (!customerName.trim()) {
       toast.error('Please enter your name');
       return;
     }
 
-    if (phone.replace(/\D/g, '').length < 10) {
+    if (requirePhone && cleanPhone.length !== 10) {
       toast.error('Please enter a valid 10-digit mobile number');
       return;
     }
@@ -398,7 +427,12 @@ export default function Checkout({
               setIsSubmitting(false);
             },
           },
-          prefill: { contact: phone, name: customerName },
+          prefill: {
+            name: customerName.trim(),
+            ...(requirePhone && cleanPhone.length === 10
+              ? { contact: `+91${cleanPhone}` }
+              : {}),
+          },
           theme: { color: '#E5B35C' },
           config: { display: { preferences: { show_default_blocks: true } } },
         };
@@ -643,12 +677,19 @@ export default function Checkout({
           </div>
         </div>
 
-        {/* Diner Details Box (`box`) */}
-        <div className="mx-4 mt-3 p-4 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm space-y-3.5">
+        {/* Diner Details Box (`box`) — wrapped in <form> for 1-tap mobile autofill */}
+        <form
+          autoComplete="on"
+          onSubmit={(e) => e.preventDefault()}
+          className="mx-4 mt-3 p-4 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm space-y-3.5"
+        >
           <div>
             <label className="block text-sm font-semibold mb-1">Your Name *</label>
             <input
               type="text"
+              name="name"
+              autoComplete="name"
+              enterKeyHint={requirePhone ? 'next' : 'done'}
               required
               placeholder="e.g. Tejas"
               value={customerName}
@@ -657,20 +698,25 @@ export default function Checkout({
             />
           </div>
 
-          <div>
-            <label className="block text-sm font-semibold mb-1">
-              Mobile number (for order status) *
-            </label>
-            <input
-              type="tel"
-              required
-              inputMode="numeric"
-              placeholder="10-digit mobile number"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              className="w-full h-12 rounded-lg border border-[#E7DED0] dark:border-[#3A352E] bg-[#F6F0E6] dark:bg-[#26231F] px-3.5 text-base outline-none focus:border-[#E5B35C]"
-            />
-          </div>
+          {requirePhone && (
+            <div>
+              <label className="block text-sm font-semibold mb-1">
+                Mobile number (for order status) *
+              </label>
+              <input
+                type="tel"
+                name="tel"
+                autoComplete="tel"
+                inputMode="numeric"
+                enterKeyHint="done"
+                required
+                placeholder="10-digit mobile number"
+                value={phone}
+                onChange={(e) => setPhone(normalizeIndianPhone(e.target.value))}
+                className="w-full h-12 rounded-lg border border-[#E7DED0] dark:border-[#3A352E] bg-[#F6F0E6] dark:bg-[#26231F] px-3.5 text-base outline-none focus:border-[#E5B35C]"
+              />
+            </div>
+          )}
 
           <div>
             <label className="block text-sm font-semibold mb-1">Note for the cook</label>
@@ -718,7 +764,7 @@ export default function Checkout({
             </span>
             <span>Pack it to take away (+₹{PACKING_FEE_INR} packing)</span>
           </button>
-        </div>
+        </form>
 
         {/* Prototype Payment Method Radios (`pc`) */}
         <div className="mx-4 mt-3 p-4 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm space-y-2.5">

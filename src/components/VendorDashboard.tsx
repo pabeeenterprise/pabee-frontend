@@ -28,6 +28,7 @@ interface OutOfStockItem {
   name: string;
   unit: string;
   currentStock: number;
+  affectedDishes: string[];
 }
 
 export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorId: string }) {
@@ -151,7 +152,6 @@ useEffect(() => {
 
       const data = await res.json();
       const incomingOrders: Order[] = data.orders || [];
-
 const incomingOutOfStock: OutOfStockItem[] = data.outOfStockItems || [];
 setOutOfStockItems(incomingOutOfStock);
 
@@ -164,7 +164,6 @@ if (!hasLoadedInitialRef.current) {
   incomingOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
   hasLoadedInitialRef.current = true;
 
-  // Still surface an immediate warning on page load if items are already at 0
   if (incomingOutOfStock.length > 0) {
     const missingNames = incomingOutOfStock.map((i) => i.name).join(', ');
     toast.error(`OUT OF STOCK: ${missingNames}. Please restock.`, {
@@ -174,7 +173,6 @@ if (!hasLoadedInitialRef.current) {
     });
   }
 } else {
-  // Subsequent polls: detect genuinely new order IDs
   const brandNewOrders = incomingOrders.filter(
     (o) => !seenOrderIdsRef.current.has(o.id)
   );
@@ -182,23 +180,38 @@ if (!hasLoadedInitialRef.current) {
   if (brandNewOrders.length > 0) {
     brandNewOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
 
+    // Only flag orders that actually contain a dish using a depleted ingredient
+    const ordersWithShortage = brandNewOrders
+      .map((order) => {
+        const orderedDishNames = new Set(
+          (order.items || []).map((i) => i.name.trim().toLowerCase())
+        );
+        const missingForOrder = incomingOutOfStock.filter((stockItem) =>
+          (stockItem.affectedDishes || []).some((dishName) =>
+            orderedDishNames.has(dishName.trim().toLowerCase())
+          )
+        );
+        return { order, missingForOrder };
+      })
+      .filter((entry) => entry.missingForOrder.length > 0);
+
     if (soundEnabledRef.current) {
       playOrderAlert();
-      // Distinct double-ring whenever an order arrives with empty stock
-      if (incomingOutOfStock.length > 0) {
+      if (ordersWithShortage.length > 0) {
         window.setTimeout(() => {
           if (soundEnabledRef.current) playOrderAlert();
         }, 900);
       }
     }
 
-    // Order-by-order stacked alert for every order placed while out of stock
-    if (incomingOutOfStock.length > 0) {
-      setOrdersWhileOutOfStock((prev) => prev + brandNewOrders.length);
-      const missingNames = incomingOutOfStock.map((i) => i.name).join(', ');
-      brandNewOrders.forEach((order) => {
+    if (ordersWithShortage.length > 0) {
+      setOrdersWhileOutOfStock((prev) => prev + ordersWithShortage.length);
+      ordersWithShortage.forEach(({ order, missingForOrder }) => {
+        const missingNames = missingForOrder
+          .map((i) => `${i.name} (${i.currentStock} ${i.unit})`)
+          .join(', ');
         toast.error(
-          `Order #${order.token} arrived while OUT OF STOCK: ${missingNames}`,
+          `Order #${order.token} needs ${missingNames} — restock now!`,
           {
             id: `stock-alert-${order.id}`,
             duration: 12000,
@@ -370,7 +383,7 @@ if (!hasLoadedInitialRef.current) {
   <div className="shrink-0 z-30 bg-red-600 text-white px-4 py-2.5 shadow-md flex flex-wrap items-center justify-between gap-2">
     <div className="text-sm font-semibold">
       🚨 OUT OF STOCK:{' '}
-      {outOfStockItems.map((i) => `${i.name} (0 ${i.unit})`).join(', ')}
+      {outOfStockItems.map((i) => `${i.name} (${i.currentStock} ${i.unit})`).join(', ')}
       {ordersWhileOutOfStock > 0 && (
         <span className="ml-2 px-2 py-0.5 rounded-full bg-red-800 text-xs font-bold">
           {ordersWhileOutOfStock} new order{ordersWhileOutOfStock === 1 ? '' : 's'} since empty

@@ -286,12 +286,12 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
                 </svg>
                 Login as Vendor
               </button>
-              <button type="button" className="btn ghost" onClick={() => onNavigate('/scan')}>
+              <a className="btn ghost" href={`tel:${SALES_CONTACT.phoneHref}`}>
                 <svg className="i">
-                  <use href="#i-qr" />
+                  <use href="#i-phone" />
                 </svg>
-                Scan Table QR
-              </button>
+                {SALES_CONTACT.phoneDisplay}
+              </a>
             </div>
             <div className="trust">
               <span>Setup in days</span>

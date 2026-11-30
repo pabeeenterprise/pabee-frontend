@@ -9,14 +9,25 @@ if (!PUBLISHABLE_KEY) {
 
 export default function VendorPortal({ vendorId }: { vendorId: string }) {
   return (
-    <ClerkProvider publishableKey={PUBLISHABLE_KEY} afterSignOutUrl="/">
+    <ClerkProvider
+      publishableKey={PUBLISHABLE_KEY}
+      afterSignOutUrl="/"
+      signInFallbackRedirectUrl="/dashboard"
+      signUpFallbackRedirectUrl="/dashboard"
+    >
       <div className="min-h-screen bg-[#121110]">
         <Show when="signed-out">
-          <div className="flex items-center justify-center min-h-screen bg-[#0a0a0a] p-4">
+          <div className="flex flex-col items-center justify-center min-h-screen bg-[#0a0a0a] p-4 gap-4">
+            <a
+              href="/"
+              className="text-xs font-semibold text-[#9A9184] hover:text-[#E5B35C] transition-colors"
+            >
+              ← Back to Orderustaad
+            </a>
             <SignIn
               routing="hash"
-              fallbackRedirectUrl="/"
-              signUpFallbackRedirectUrl="/"
+              fallbackRedirectUrl="/dashboard"
+              signUpFallbackRedirectUrl="/dashboard"
             />
           </div>
         </Show>

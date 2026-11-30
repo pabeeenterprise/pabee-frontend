@@ -21,6 +21,15 @@ import {
   SoundOption,
 } from '../utils/soundAlerts';
 
+
+
+interface OutOfStockItem {
+  id: string;
+  name: string;
+  unit: string;
+  currentStock: number;
+}
+
 export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorId: string }) {
   const { userId, isLoaded, getToken } = useAuth();
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
@@ -35,6 +44,10 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
   // Global Kitchen Queue State (Stays alive across ALL tabs)
   const [liveOrders, setLiveOrders] = useState<Order[]>([]);
   const [liveOrdersLoading, setLiveOrdersLoading] = useState(true);
+
+  const [outOfStockItems, setOutOfStockItems] = useState<OutOfStockItem[]>([]);
+  
+  const [ordersWhileOutOfStock, setOrdersWhileOutOfStock] = useState(0);
 
   // Refs to prevent stale closures and double-ringing
   const seenOrderIdsRef = useRef<Set<string>>(new Set());
@@ -58,6 +71,25 @@ const switchTab = (tab: 'orders' | 'counter' | 'menu' | 'money' | 'more') => {
   useEffect(() => {
     activeTabRef.current = activeTab;
   }, [activeTab]);
+
+  // Repeat reminder every 90s while any ingredient stays at 0 stock
+useEffect(() => {
+  if (outOfStockItems.length === 0) return;
+
+  const intervalId = window.setInterval(() => {
+    const missingNames = outOfStockItems.map((i) => i.name).join(', ');
+    if (soundEnabledRef.current) {
+      playOrderAlert();
+    }
+    toast.error(`Still OUT OF STOCK: ${missingNames}. Restock now!`, {
+      id: 'recurring-stock-reminder',
+      duration: 10000,
+      icon: '🚨',
+    });
+  }, 90000);
+
+  return () => window.clearInterval(intervalId);
+}, [outOfStockItems]);
 
   // 1. Link Clerk Auth to Prisma Database via authenticated bootstrap
   useEffect(() => {
@@ -120,33 +152,69 @@ const switchTab = (tab: 'orders' | 'counter' | 'menu' | 'money' | 'more') => {
       const data = await res.json();
       const incomingOrders: Order[] = data.orders || [];
 
-      if (!hasLoadedInitialRef.current) {
-        // Initial sync: register existing IDs without ringing
-        incomingOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
-        hasLoadedInitialRef.current = true;
-      } else {
-        // Subsequent polls: detect genuinely new order IDs
-        const brandNewOrders = incomingOrders.filter(
-          (o) => !seenOrderIdsRef.current.has(o.id)
-        );
+const incomingOutOfStock: OutOfStockItem[] = data.outOfStockItems || [];
+setOutOfStockItems(incomingOutOfStock);
 
-        if (brandNewOrders.length > 0) {
-          brandNewOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
+if (incomingOutOfStock.length === 0) {
+  setOrdersWhileOutOfStock(0);
+}
 
-          if (soundEnabledRef.current) {
-            playOrderAlert();
-          }
+if (!hasLoadedInitialRef.current) {
+  // Initial sync: register existing IDs without ringing
+  incomingOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
+  hasLoadedInitialRef.current = true;
 
-          // Alert vendor visually if they are on another tab (Galla, Menu, POS, More)
-          const newest = brandNewOrders[brandNewOrders.length - 1];
-          if (activeTabRef.current !== 'orders') {
-            toast.success(
-              `🔔 New Order #${newest.token} (${newest.customerName})`,
-              { duration: 5000 }
-            );
-          }
-        }
+  // Still surface an immediate warning on page load if items are already at 0
+  if (incomingOutOfStock.length > 0) {
+    const missingNames = incomingOutOfStock.map((i) => i.name).join(', ');
+    toast.error(`OUT OF STOCK: ${missingNames}. Please restock.`, {
+      id: 'initial-stock-warning',
+      duration: 10000,
+      icon: '🚨',
+    });
+  }
+} else {
+  // Subsequent polls: detect genuinely new order IDs
+  const brandNewOrders = incomingOrders.filter(
+    (o) => !seenOrderIdsRef.current.has(o.id)
+  );
+
+  if (brandNewOrders.length > 0) {
+    brandNewOrders.forEach((o) => seenOrderIdsRef.current.add(o.id));
+
+    if (soundEnabledRef.current) {
+      playOrderAlert();
+      // Distinct double-ring whenever an order arrives with empty stock
+      if (incomingOutOfStock.length > 0) {
+        window.setTimeout(() => {
+          if (soundEnabledRef.current) playOrderAlert();
+        }, 900);
       }
+    }
+
+    // Order-by-order stacked alert for every order placed while out of stock
+    if (incomingOutOfStock.length > 0) {
+      setOrdersWhileOutOfStock((prev) => prev + brandNewOrders.length);
+      const missingNames = incomingOutOfStock.map((i) => i.name).join(', ');
+      brandNewOrders.forEach((order) => {
+        toast.error(
+          `Order #${order.token} arrived while OUT OF STOCK: ${missingNames}`,
+          {
+            id: `stock-alert-${order.id}`,
+            duration: 12000,
+            icon: '🚨',
+          }
+        );
+      });
+    } else if (activeTabRef.current !== 'orders') {
+      const newest = brandNewOrders[brandNewOrders.length - 1];
+      toast.success(
+        `🔔 New Order #${newest.token} (${newest.customerName})`,
+        { duration: 5000 }
+      );
+    }
+  }
+}
 
       setLiveOrders(incomingOrders);
     } catch (err) {
@@ -297,6 +365,27 @@ const switchTab = (tab: 'orders' | 'counter' | 'menu' | 'money' | 'more') => {
             <UserButton />
           </div>
         </header>
+
+        {outOfStockItems.length > 0 && (
+  <div className="shrink-0 z-30 bg-red-600 text-white px-4 py-2.5 shadow-md flex flex-wrap items-center justify-between gap-2">
+    <div className="text-sm font-semibold">
+      🚨 OUT OF STOCK:{' '}
+      {outOfStockItems.map((i) => `${i.name} (0 ${i.unit})`).join(', ')}
+      {ordersWhileOutOfStock > 0 && (
+        <span className="ml-2 px-2 py-0.5 rounded-full bg-red-800 text-xs font-bold">
+          {ordersWhileOutOfStock} new order{ordersWhileOutOfStock === 1 ? '' : 's'} since empty
+        </span>
+      )}
+    </div>
+    <button
+      type="button"
+      onClick={() => switchTab('menu')}
+      className="px-3 py-1 rounded-lg bg-white text-red-700 font-bold text-xs active:scale-95 transition-transform"
+    >
+      Restock now →
+    </button>
+  </div>
+)}
 
         {/* Content Canvas */}
         <main className="flex-1 overflow-y-auto w-full pb-20 md:pb-0">

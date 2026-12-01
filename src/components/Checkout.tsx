@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { useCart } from '../context/CartContext';
 import { unlockAudio } from '../utils/soundAlerts';
+import { isWebPushSupported, subscribeForOrderPush } from '../utils/webPush';
 
 declare global {
   interface Window {
@@ -80,6 +81,31 @@ export default function Checkout({
   );
   const [cookNote, setCookNote] = useState('');
   const [packIt, setPackIt] = useState(false);
+  const pushSupported = useMemo(() => isWebPushSupported(), []);
+const [pushSub, setPushSub] = useState<PushSubscriptionJSON | null>(null);
+const [pushBusy, setPushBusy] = useState(false);
+
+const handleTogglePushAlert = async () => {
+  if (pushBusy) return;
+  if (pushSub) {
+    setPushSub(null);
+    return;
+  }
+  setPushBusy(true);
+  try {
+    const sub = await subscribeForOrderPush();
+    if (sub) {
+      setPushSub(sub);
+      toast.success('Order-ready alert enabled on this phone');
+    } else {
+      toast.error('Notifications blocked — allow them in browser settings to get alerts');
+    }
+  } catch {
+    toast.error('Could not enable alerts on this browser');
+  } finally {
+    setPushBusy(false);
+  }
+};
 
   // Promo Engine States
   const [promoCode, setPromoCode] = useState('');
@@ -295,7 +321,8 @@ export default function Checkout({
         packIt,
         promoCode: appliedPromoCode || undefined,
         items: buildOrderItemsPayload(),
-        ...(razorpayProof || {}),
+      ...(pushSub ? { pushSubscription: pushSub } : {}),
+      ...(razorpayProof || {}),
       };
 
       const res = await fetch(`${API_URL}/api/orders`, {
@@ -764,6 +791,29 @@ export default function Checkout({
             </span>
             <span>Pack it to take away (+₹{PACKING_FEE_INR} packing)</span>
           </button>
+          {pushSupported && (
+         <button
+           type="button"
+           onClick={handleTogglePushAlert}
+           disabled={pushBusy}
+           className="flex items-center gap-3 w-full text-left text-[15px] font-semibold pt-2 border-t border-[#E7DED0] dark:border-[#3A352E] disabled:opacity-60"
+         >
+           <span
+             className={`w-[22px] h-[22px] rounded-md border-2 border-[#7A7266] flex items-center justify-center font-bold text-xs shrink-0 ${
+               pushSub
+                 ? 'bg-[#1C1A17] dark:bg-[#F5F0E8] border-transparent text-[#FFFBF5] dark:text-[#121110]'
+                 : 'text-transparent'
+             }`}
+           >
+             ✓
+           </span>
+           <span>
+             {pushBusy
+               ? 'Enabling order-ready alert…'
+               : 'Notify me on this phone when order is ready'}
+           </span>
+         </button>
+       )}
         </form>
 
         {/* Prototype Payment Method Radios (`pc`) */}

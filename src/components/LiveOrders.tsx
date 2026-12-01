@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from "@clerk/react";
 import toast from 'react-hot-toast';
+import { playPickupReadyNotification } from '../utils/soundAlerts';
 
 export interface OrderItem {
   id?: string;
@@ -88,6 +89,7 @@ export default function LiveOrders({
   const updateStatus = async (orderId: string, status: string) => {
     try {
       const token = await getToken();
+      const targetOrder = orders.find((o) => o.id === orderId);
       const res = await fetch(`${API_URL}/api/orders/${orderId}/kitchen-status`, {
         method: 'PATCH',
         headers: {
@@ -102,6 +104,9 @@ export default function LiveOrders({
           toast.success('Cooking started 🔥');
         } else if (status === 'completed') {
           toast.success('Order marked ready ✅');
+          if (targetOrder) {
+            playPickupReadyNotification(targetOrder);
+          }
           fetchHistory();
         } else if (status === 'cancelled') {
           toast.error('Order cancelled & stock restored');

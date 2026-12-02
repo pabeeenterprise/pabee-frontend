@@ -133,6 +133,25 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
   }, []);
 
   const [videoMuted, setVideoMuted] = useState(true);
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+useEffect(() => {
+  const vid = videoRef.current;
+  if (!vid) return;
+  vid.defaultMuted = true;
+  vid.muted = true;
+  vid.play().catch(() => {});
+}, []);
+
+const toggleVideoMute = () => {
+  const nextMuted = !videoMuted;
+  setVideoMuted(nextMuted);
+  const vid = videoRef.current;
+  if (vid) {
+    vid.muted = nextMuted;
+    vid.play().catch(() => {});
+  }
+};
   const handleLeadSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const d = new FormData(e.currentTarget);
@@ -303,42 +322,43 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
               }}
             >
               <video
-                src="/hero-demo.mp4"
-                poster="/og-image.jpg"
-                autoPlay
-                muted={videoMuted}
-                loop
-                playsInline
-                preload="metadata"
-                style={{
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'cover',
-                  transform: 'scale(1.08)',
-                  display: 'block',
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => setVideoMuted((m) => !m)}
-                aria-label={videoMuted ? 'Unmute brand video' : 'Mute brand video'}
-                style={{
-                  position: 'absolute',
-                  right: 12,
-                  top: 12,
-                  padding: '6px 12px',
-                  borderRadius: 999,
-                  border: '1px solid rgba(255,255,255,.2)',
-                  background: 'rgba(13,28,19,.78)',
-                  color: '#f6f1e4',
-                  fontSize: 12,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  backdropFilter: 'blur(6px)',
-                }}
-              >
-                {videoMuted ? '🔇 Sound' : '🔊 Sound'}
-              </button>
+  ref={videoRef}
+  src="/hero-demo.mp4"
+  autoPlay
+  muted={videoMuted}
+  loop
+  playsInline
+  preload="auto"
+  onError={(e) => console.error('Hero video failed:', e.currentTarget.error)}
+  style={{
+    width: '100%',
+    height: '100%',
+    objectFit: 'cover',
+    transform: 'scale(1.08)',
+    display: 'block',
+  }}
+/>
+<button
+  type="button"
+  onClick={toggleVideoMute}
+  aria-label={videoMuted ? 'Unmute brand video' : 'Mute brand video'}
+  style={{
+    position: 'absolute',
+    right: 12,
+    top: 12,
+    padding: '6px 12px',
+    borderRadius: 999,
+    border: '1px solid rgba(255,255,255,.2)',
+    background: 'rgba(13,28,19,.78)',
+    color: '#f6f1e4',
+    fontSize: 12,
+    fontWeight: 700,
+    cursor: 'pointer',
+    backdropFilter: 'blur(6px)',
+  }}
+>
+  {videoMuted ? '🔇 Sound' : '🔊 Sound'}
+</button>
             </div>
 
             <div className="chip c1">
@@ -600,10 +620,10 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
       <footer>
         <div className="wrap foot-grid">
           <div>
-            <div>
-              <b style={{ color: 'var(--ink)' }}>{BUSINESS_INFO.brandName}</b> — QR Ordering &
-              POS Management
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+  <OrderUstaadLogo variant="dark" size={26} />
+  <span>— QR Ordering & POS Management</span>
+</div>
             <div className="foot-meta">
               {BUSINESS_INFO.legalEntity} · {BUSINESS_INFO.registeredAddress}
               <br />
@@ -611,11 +631,6 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
               {SALES_CONTACT.name} ({SALES_CONTACT.phoneDisplay})
             </div>
           </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-  <OrderUstaadLogo variant="dark" size={26} />
-  <span>— QR Ordering & POS Management</span>
-</div>
 
           <div className="foot-links">
             <button type="button" onClick={() => onNavigate('/privacy')}>

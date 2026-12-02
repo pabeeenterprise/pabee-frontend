@@ -268,6 +268,7 @@ export default function SoundSettings({ onSettingsChange }: SoundSettingsProps) 
           </div>
           <button
             type="button"
+            disabled={settings.pickupMode === 'off'}
             onClick={() => {
               unlockAudio();
               playPickupReadyNotification({ token: 14, customerName: testName });
@@ -284,6 +285,7 @@ export default function SoundSettings({ onSettingsChange }: SoundSettingsProps) 
               { id: 'name', label: 'Name' },
               { id: 'number', label: 'Token no.' },
               { id: 'chime', label: 'Chime only' },
+              { id: 'off', label: 'Off' },
             ] as Array<{ id: PickupMode; label: string }>
           ).map((opt) => (
             <button
@@ -309,13 +311,15 @@ export default function SoundSettings({ onSettingsChange }: SoundSettingsProps) 
             }`}
           >
             {pickupPreview.reason ||
-              (settings.pickupMode === 'name'
-                ? 'Fake or walk-up names (like “xyz” or “Counter”) auto-switch to token number.'
-                : 'Customer names are never spoken aloud.')}
+              (settings.pickupMode === 'off'
+                ? 'Counter device stays silent on Mark Ready. Customers still get phone alerts.'
+    : settings.pickupMode === 'name'
+    ? 'Fake or walk-up names (like “xyz” or “Counter”) auto-switch to token number.'
+    : 'Customer names are never spoken aloud.')}
           </div>
         </div>
 
-        {settings.pickupMode !== 'chime' && (
+        {settings.pickupMode !== 'chime' && settings.pickupMode !== 'off' && (
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             {settings.pickupMode === 'name' && (
               <label className="flex items-center gap-2 text-xs text-[#9A9184]">

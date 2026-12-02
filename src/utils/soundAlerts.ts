@@ -9,7 +9,7 @@ export type SoundPreset =
   | 'audio_file';
 
 export type SoundProfile = 'busy' | 'quiet' | 'custom';
-export type PickupMode = 'name' | 'number' | 'chime';
+export type PickupMode = 'name' | 'number' | 'chime' | 'off';
 export type NewOrderMode = 'sound' | 'voice';
 export type StockAlertMode = 'voice' | 'sound' | 'off';
 export type MissedReminderSec = 0 | 30 | 60 | 120;
@@ -251,6 +251,14 @@ export function formatPickupAnnouncement(
 ): { display: string; speech: string; usedFallback: boolean; reason?: string } {
   const activeMode = mode ?? getSoundSettings().pickupMode;
   const tokenStr = String(token);
+  
+  if (activeMode === 'off') {
+    return {
+      display: 'Pickup callout is off on this counter device.',
+      speech: '',
+      usedFallback: false,
+    };
+  }
 
   if (activeMode === 'chime') {
     return {
@@ -536,7 +544,7 @@ export function playPickupReadyNotification(
   override?: Partial<SoundSettingsConfig>
 ): void {
   const settings = { ...getSoundSettings(), ...override };
-  if (!settings.enabled || settings.volume <= 0) return;
+  if (!settings.enabled || settings.volume <= 0 || settings.pickupMode === 'off') return;
 
   stopCurrentSound();
   const waitMs = playSynthTone('digital_chime', settings.volume);
@@ -585,5 +593,17 @@ export function playStockShortageAlert(
     const list = itemNames.slice(0, 3).join(', ');
     const prefix = orderToken ? `Order ${orderToken} alert. ` : '';
     chainSpeech(`${prefix}Out of stock: ${list}. Please restock.`, waitMs, settings.volume, 1);
+  }
+}
+
+export function playCustomerReadyAlert(
+  token: number | string,
+  customerName?: string
+): void {
+  stopCurrentSound();
+  const waitMs = playSynthTone('digital_chime', 95);
+  const announcement = formatPickupAnnouncement(token, customerName, 'name');
+  if (announcement.speech) {
+    chainSpeech(announcement.speech, waitMs, 95, 1);
   }
 }

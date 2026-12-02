@@ -368,6 +368,10 @@ const handleTogglePushAlert = async () => {
       localStorage.setItem('activeOrderToken', data.tokenNumber);
       localStorage.setItem('activeOrderStatus', 'pending');
 
+      if (pushSub) {
+        localStorage.setItem(`pabee_push_${data.id}`, '1');
+      }
+
       clearCart();
       toast.success(
         razorpayProof

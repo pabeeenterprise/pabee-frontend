@@ -1,5 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useCart } from '../context/CartContext';
+import toast from 'react-hot-toast';
+import { playCustomerReadyAlert, unlockAudio } from '../utils/soundAlerts';
+import { isWebPushSupported, subscribeForOrderPush } from '../utils/webPush';
 
 interface MenuItem {
   id: string;
@@ -56,8 +59,40 @@ export default function CustomerMenu({
 
   // 🧠 ACTIVE ORDER TRACKING STATES
   const [activeOrderId, setActiveOrderId] = useState(localStorage.getItem('activeOrderId') || null);
-  const [activeOrderToken] = useState(localStorage.getItem('activeOrderToken') || null);
+  const [activeOrderToken, setActiveOrderToken] = useState(localStorage.getItem('activeOrderToken') || null);
   const [orderStatus, setOrderStatus] = useState(localStorage.getItem('activeOrderStatus') || 'pending');
+  const pushSupported = useMemo(() => isWebPushSupported(), []);
+  const [pushSubscribed, setPushSubscribed] = useState(() =>
+    activeOrderId ? localStorage.getItem(`pabee_push_${activeOrderId}`) === '1' : false
+  );
+  const [pushBusy, setPushBusy] = useState(false);
+
+  const handleEnableLatePush = async () => {
+    if (!activeOrderId || pushBusy || pushSubscribed) return;
+    unlockAudio();
+    setPushBusy(true);
+    try {
+      const subscription = await subscribeForOrderPush();
+      if (!subscription) {
+        toast.error('Notifications blocked — allow them in browser settings to get alerts');
+        return;
+      }
+      const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
+      const res = await fetch(`${API_URL}/api/orders/${activeOrderId}/push-subscription`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription }),
+      });
+      if (!res.ok) throw new Error('Failed to save notification preference');
+      localStorage.setItem(`pabee_push_${activeOrderId}`, '1');
+      setPushSubscribed(true);
+      toast.success('We will alert this phone as soon as your order is ready');
+    } catch {
+      toast.error('Could not enable phone alert right now');
+    } finally {
+      setPushBusy(false);
+    }
+  }; 
 
   // 🛡️ PREVENT CROSS-RESTAURANT CART CONTAMINATION
   useEffect(() => {
@@ -78,6 +113,11 @@ export default function CustomerMenu({
         const res = await fetch(`${API_URL}/api/orders/${activeOrderId}/status`);
         if (res.ok) {
           const data = await res.json();
+          if (data.token) {
+            const tok = String(data.token);
+            setActiveOrderToken(tok);
+            localStorage.setItem('activeOrderToken', tok);
+          }
           // Support both kitchenStatus and status so cancellations never desync
           const nextStatus =
             data.status === 'cancelled' || data.kitchenStatus === 'cancelled' || data.status === 'rejected'
@@ -110,7 +150,7 @@ export default function CustomerMenu({
     };
   }, [activeOrderId]);
 
-  // 🔔 CUSTOMER WAKE-UP ALARM
+  // 🔔 CUSTOMER FOREGROUND READY ALERT (Web Audio chime + en-IN voice + vibration)
   useEffect(() => {
     if (!activeOrderId) return;
     const ringKey = `pabee_rung_${activeOrderId}`;
@@ -118,19 +158,20 @@ export default function CustomerMenu({
     if (orderStatus === 'completed' || orderStatus === 'ready') {
       const alreadyRung = localStorage.getItem(ringKey);
       if (!alreadyRung) {
-        try {
-          const alarm = new Audio('/bell.wav');
-          alarm.play().catch((e) => console.warn('Audio blocked by browser', e));
-          if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            navigator.vibrate([500, 200, 500, 200, 500]);
-          }
-          localStorage.setItem(ringKey, 'true');
-        } catch (err) {
-          console.error('Alarm execution failed', err);
+        localStorage.setItem(ringKey, 'true');
+        const savedName = localStorage.getItem('ou_customer_name') || undefined;
+        playCustomerReadyAlert(activeOrderToken || '', savedName);
+        if (typeof navigator !== 'undefined' && navigator.vibrate) {
+          navigator.vibrate([400, 150, 400, 150, 400]);
         }
+        toast.success(`Order #${activeOrderToken || ''} is ready! Please collect at the counter.`, {
+          id: `order-ready-${activeOrderId}`,
+          duration: 10000,
+          icon: '🔔',
+        });
       }
     }
-  }, [orderStatus, activeOrderId]);
+  }, [orderStatus, activeOrderId, activeOrderToken]);
 
   // 📜 ORDER HISTORY FILTER ("Your Usual")
   useEffect(() => {
@@ -406,63 +447,91 @@ export default function CustomerMenu({
           </div>
         )}
 
-        {/* 3. FIXED LIVE ORDER TRACKER (Handles Pending, Preparing, Completed AND Cancelled) */}
+        {/* 3. FIXED LIVE ORDER TRACKER (Pending, Preparing, Ready/Completed, Cancelled + Late Push) */}
         {activeOrderId && (
           <div className="px-4 mt-3">
-            <div className={`rounded-xl p-4 border ${themeVars.surface} ${themeVars.border} flex items-center justify-between shadow-sm`}>
-              <div className="flex flex-col">
-                <span className={`text-[11px] font-bold uppercase tracking-wider ${themeVars.text3}`}>
-                  Order Token
-                </span>
-                <span className="text-3xl font-extrabold leading-none mt-1" style={{ color: isOrderCancelled ? '#EF4444' : accent }}>
-                  #{activeOrderToken}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-3">
-                <div className="flex flex-col items-end text-right">
+            <div className={`rounded-xl p-4 border ${themeVars.surface} ${themeVars.border} shadow-sm space-y-3`}>
+              <div className="flex items-center justify-between">
+                <div className="flex flex-col">
                   <span className={`text-[11px] font-bold uppercase tracking-wider ${themeVars.text3}`}>
-                    Status
+                    Order Token
                   </span>
-                  <div className="flex items-center gap-2 mt-1">
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full ${
-                        isOrderCancelled
-                          ? 'bg-red-500 shadow-[0_0_8px_#ef4444]'
-                          : isOrderDone
-                          ? 'bg-green-500 shadow-[0_0_8px_#22c55e] animate-pulse'
-                          : 'bg-[#E5B35C] shadow-[0_0_8px_#E5B35C] animate-pulse'
-                      }`}
-                    />
-                    <span
-                      className={`text-sm font-bold ${
-                        isOrderCancelled ? 'text-red-500' : isOrderDone ? 'text-green-500' : ''
-                      }`}
-                    >
-                      {(orderStatus === 'pending' || orderStatus === 'received') && 'Sent to Kitchen'}
-                      {orderStatus === 'preparing' && 'Preparing on stove 🔥'}
-                      {isOrderDone && 'Ready! Collect at counter ✅'}
-                      {isOrderCancelled && 'Order Cancelled by Shop'}
-                    </span>
-                  </div>
+                  <span className="text-3xl font-extrabold leading-none mt-1" style={{ color: isOrderCancelled ? '#EF4444' : accent }}>
+                    #{activeOrderToken}
+                  </span>
                 </div>
 
-                {/* Allow customer to dismiss when completed OR cancelled */}
-                {(isOrderDone || isOrderCancelled) && (
-                  <button
-                    onClick={() => {
-                      localStorage.removeItem('activeOrderId');
-                      localStorage.removeItem('activeOrderToken');
-                      localStorage.removeItem('activeOrderStatus');
-                      setActiveOrderId(null);
-                    }}
-                    aria-label="Dismiss tracker"
-                    className={`w-8 h-8 rounded-full ${themeVars.surface2} flex items-center justify-center font-bold text-base`}
-                  >
-                    ×
-                  </button>
-                )}
+                <div className="flex items-center gap-3">
+                  <div className="flex flex-col items-end text-right">
+                    <span className={`text-[11px] font-bold uppercase tracking-wider ${themeVars.text3}`}>
+                      Status
+                    </span>
+                    <div className="flex items-center gap-2 mt-1">
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full ${
+                          isOrderCancelled
+                            ? 'bg-red-500 shadow-[0_0_8px_#ef4444]'
+                            : isOrderDone
+                            ? 'bg-green-500 shadow-[0_0_8px_#22c55e] animate-pulse'
+                            : 'bg-[#E5B35C] shadow-[0_0_8px_#E5B35C] animate-pulse'
+                        }`}
+                      />
+                      <span
+                        className={`text-sm font-bold ${
+                          isOrderCancelled ? 'text-red-500' : isOrderDone ? 'text-green-500' : ''
+                        }`}
+                      >
+                        {(orderStatus === 'pending' || orderStatus === 'received') && 'Sent to Kitchen'}
+                        {orderStatus === 'preparing' && 'Preparing on stove 🔥'}
+                        {isOrderDone && 'Ready! Collect at counter ✅'}
+                        {isOrderCancelled && 'Order Cancelled by Shop'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {(isOrderDone || isOrderCancelled) && (
+                    <button
+                      onClick={() => {
+                        localStorage.removeItem('activeOrderId');
+                        localStorage.removeItem('activeOrderToken');
+                        localStorage.removeItem('activeOrderStatus');
+                        localStorage.removeItem(`pabee_push_${activeOrderId}`);
+                        setActiveOrderId(null);
+                        setPushSubscribed(false);
+                      }}
+                      aria-label="Dismiss tracker"
+                      className={`w-8 h-8 rounded-full ${themeVars.surface2} flex items-center justify-center font-bold text-base`}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
               </div>
+
+              {pushSupported && !isOrderDone && !isOrderCancelled && (
+                <div className={`pt-2.5 border-t ${themeVars.border} flex items-center justify-between gap-2`}>
+                  {pushSubscribed ? (
+                    <span className={`text-xs font-semibold ${themeVars.successText}`}>
+                      🔔 Phone alert active — we'll ping you when ready
+                    </span>
+                  ) : (
+                    <>
+                      <span className={`text-xs ${themeVars.text2}`}>
+                        Want a ping if you lock your phone?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={handleEnableLatePush}
+                        disabled={pushBusy}
+                        style={{ backgroundColor: accent, color: '#1A1206' }}
+                        className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold active:scale-95 transition-transform disabled:opacity-50"
+                      >
+                        {pushBusy ? 'Enabling…' : '🔔 Notify me'}
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}

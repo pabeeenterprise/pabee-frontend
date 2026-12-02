@@ -70,15 +70,6 @@ const LANDING_CSS = `
 .ou-lp .seg{display:flex;gap:10px;flex-wrap:wrap;margin-top:28px}
 .ou-lp .seg span{display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border-radius:999px;border:1.5px solid var(--line);font-weight:600;font-size:14px;background:var(--card);transition:.2s}
 .ou-lp .seg span:hover{border-color:var(--accent);color:var(--accent)}
-.ou-lp .plans{display:grid;grid-template-columns:repeat(2,1fr);gap:22px;margin-top:40px;max-width:860px}
-.ou-lp .plan{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:30px;display:flex;flex-direction:column;justify-content:space-between;transition:.25s}
-.ou-lp .plan.pop{border:2px solid var(--accent);box-shadow:0 28px 60px -30px rgba(235,169,58,.4)}
-.ou-lp .plan-tag{font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
-.ou-lp .plan.pop .plan-tag{color:var(--accent)}
-.ou-lp .price{font-size:40px;font-weight:800;letter-spacing:-1.2px;margin:10px 0 4px}
-.ou-lp .price span{font-size:15px;font-weight:500;color:var(--mut)}
-.ou-lp .plan-list{list-style:none;padding:0;margin:20px 0 26px;display:grid;gap:10px;font-size:14px;color:var(--ink)}
-.ou-lp .plan-list li::before{content:"✓ ";color:var(--accent);font-weight:800}
 .ou-lp .contact{display:grid;grid-template-columns:1fr 1fr;gap:34px;align-items:start}
 .ou-lp .card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:30px}
 .ou-lp .person{display:flex;gap:14px;align-items:center;margin:0 0 22px}
@@ -104,7 +95,6 @@ const LANDING_CSS = `
 .ou-lp .rv{opacity:0;transform:translateY(24px);transition:.7s}.ou-lp .rv.in{opacity:1;transform:none}
 .ou-lp .navbtns{display:flex;gap:10px;align-items:center}
 @media(max-width:900px){.ou-lp .grid2,.ou-lp .contact,.ou-lp .foot-grid{grid-template-columns:1fr}.ou-lp .feats{grid-template-columns:1fr 1fr}.ou-lp .steps{grid-template-columns:1fr 1fr}.ou-lp .stats{grid-template-columns:1fr 1fr}.ou-lp .links{display:none}.ou-lp .c1{left:-6px}.ou-lp .c2{right:-6px}.ou-lp .foot-links{justify-content:flex-start}}
-@media(max-width:680px){.ou-lp .plans{grid-template-columns:1fr}}
 @media(max-width:560px){.ou-lp .feats,.ou-lp .steps{grid-template-columns:1fr}.ou-lp section{padding:56px 0}.ou-lp .stats{padding:30px 20px}.ou-lp .navbtns .btn{padding:9px 14px;font-size:13px}.ou-lp .navbtns .btn .i{display:none}}
 @media(prefers-reduced-motion:reduce){.ou-lp *{animation:none!important;transition:none!important}.ou-lp .rv{opacity:1;transform:none}}
 `;
@@ -240,7 +230,6 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
           <div className="links">
             <a href="#features">Features</a>
             <a href="#how">How it works</a>
-            <a href="#pricing">Pricing</a>
             <a href="#for">Who it's for</a>
             <a href="#contact">Contact</a>
           </div>
@@ -489,70 +478,8 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
         </div>
       </section>
 
-      {/* Transparent INR Pricing (Added for Razorpay KYC) */}
-      <section id="pricing">
-        <div className="wrap">
-          <div className="rv">
-            <span className="eyebrow">Pricing</span>
-            <h2>Simple monthly plans. Zero order commissions.</h2>
-            <p className="sub">
-              Direct settlements to your own merchant account. Start small and upgrade anytime.
-            </p>
-          </div>
-          <div className="plans">
-            <div className="plan rv">
-              <div>
-                <span className="plan-tag">Starter</span>
-                <div className="price">
-                  ₹499 <span>/ month</span>
-                </div>
-                <p className="note">Best for food stalls, tea bars & small cafés</p>
-                <ul className="plan-list">
-                  <li>Unlimited QR menu scans & printable table standees</li>
-                  <li>Live kitchen queue with instant audio order alerts</li>
-                  <li>Counter POS & daily Cash vs. UPI Galla summary</li>
-                  <li>Walk-in UPI & cash checkout</li>
-                </ul>
-              </div>
-              <button
-                type="button"
-                className="btn ghost"
-                style={{ justifyContent: 'center' }}
-                onClick={() => onNavigate('/login')}
-              >
-                Start with Starter
-              </button>
-            </div>
-
-            <div className="plan pop rv">
-              <div>
-                <span className="plan-tag">Growth Café · Most Popular</span>
-                <div className="price">
-                  ₹999 <span>/ month</span>
-                </div>
-                <p className="note">Best for busy cafés, restaurants & multi-table outlets</p>
-                <ul className="plan-list">
-                  <li>Everything in Starter</li>
-                  <li>Razorpay online UPI, card & wallet checkout</li>
-                  <li>Recipe-linked pantry inventory & restock alerts</li>
-                  <li>Promo codes, custom branding studio & sales analytics</li>
-                </ul>
-              </div>
-              <button
-                type="button"
-                className="btn"
-                style={{ justifyContent: 'center' }}
-                onClick={() => onNavigate('/login')}
-              >
-                Start with Growth Café →
-              </button>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {/* Who It's For */}
-      <section className="alt" id="for">
+      <section id="for">
         <div className="wrap">
           <div className="rv">
             <span className="eyebrow">Who it's for</span>
@@ -600,7 +527,7 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
       </section>
 
       {/* Contact */}
-      <section id="contact">
+      <section className="alt" id="contact">
         <div className="wrap contact">
           <div className="rv">
             <span className="eyebrow">Contact us</span>

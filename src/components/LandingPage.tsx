@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BUSINESS_INFO } from './LegalPages';
+import OrderUstaadLogo from './OrderUstaadLogo';
 
 interface LandingPageProps {
   onNavigate: (path: string) => void;
@@ -131,6 +132,7 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
     return () => io.disconnect();
   }, []);
 
+  const [videoMuted, setVideoMuted] = useState(true);
   const handleLeadSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const d = new FormData(e.currentTarget);
@@ -222,10 +224,9 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
       {/* Top Navigation */}
       <nav>
         <div className="wrap">
-          <button type="button" className="logo" onClick={() => onNavigate('/')}>
-            {BUSINESS_INFO.brandName}
-            <b>.</b>
-          </button>
+        <button type="button" className="logo" onClick={() => onNavigate('/')} aria-label="OrderUstaad home">
+  <OrderUstaadLogo variant="dark" size={30} />
+</button>
 
           <div className="links">
             <a href="#features">Features</a>
@@ -290,59 +291,56 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
           </div>
 
           <div style={{ position: 'relative' }}>
-            <div className="mock" aria-hidden="true">
-              <div className="bar">
-                <i />
-                <i />
-                <i />
-              </div>
-              <div className="kpis">
-                <div className="kpi">
-                  <small>Today's sales</small>
-                  <b>₹48,250</b>
-                </div>
-                <div className="kpi">
-                  <small>Live orders</small>
-                  <b>23</b>
-                </div>
-                <div className="kpi">
-                  <small>vs yesterday</small>
-                  <b className="up">+18%</b>
-                </div>
-              </div>
-              <div className="chart">
-                <svg viewBox="0 0 300 90" width="100%" role="img" aria-label="Sales trend">
-                  <defs>
-                    <linearGradient id="ou-sales-grad" x1="0" x2="0" y1="0" y2="1">
-                      <stop offset="0" stopColor="#eba93a" stopOpacity=".35" />
-                      <stop offset="1" stopColor="#eba93a" stopOpacity="0" />
-                    </linearGradient>
-                  </defs>
-                  <path
-                    d="M0 70 C30 60 50 75 80 50 S130 55 160 35 S220 45 250 20 L300 12 V90 H0Z"
-                    fill="url(#ou-sales-grad)"
-                  />
-                  <path
-                    d="M0 70 C30 60 50 75 80 50 S130 55 160 35 S220 45 250 20 L300 12"
-                    fill="none"
-                    stroke="#eba93a"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              </div>
-              <div className="tickets">
-                <div className="tk n">
-                  <b>Table 5 · New</b>2× Paneer Tikka
-                </div>
-                <div className="tk">
-                  <b>Table 2 · Cooking</b>Veg Biryani
-                </div>
-                <div className="tk">
-                  <b>Bar · Ready</b>Mojito ×3
-                </div>
-              </div>
+            <div
+              style={{
+                position: 'relative',
+                borderRadius: 22,
+                overflow: 'hidden',
+                border: '1px solid var(--line)',
+                background: '#0d1c13',
+                aspectRatio: '16 / 9',
+                boxShadow: '0 40px 80px -30px rgba(235,169,58,.35)',
+              }}
+            >
+              <video
+                src="/hero-demo.mp4"
+                poster="/og-image.jpg"
+                autoPlay
+                muted={videoMuted}
+                loop
+                playsInline
+                preload="metadata"
+                style={{
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  transform: 'scale(1.08)',
+                  display: 'block',
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => setVideoMuted((m) => !m)}
+                aria-label={videoMuted ? 'Unmute brand video' : 'Mute brand video'}
+                style={{
+                  position: 'absolute',
+                  right: 12,
+                  top: 12,
+                  padding: '6px 12px',
+                  borderRadius: 999,
+                  border: '1px solid rgba(255,255,255,.2)',
+                  background: 'rgba(13,28,19,.78)',
+                  color: '#f6f1e4',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  backdropFilter: 'blur(6px)',
+                }}
+              >
+                {videoMuted ? '🔇 Sound' : '🔊 Sound'}
+              </button>
             </div>
+
             <div className="chip c1">
               <svg className="i">
                 <use href="#i-bell" />
@@ -613,6 +611,11 @@ export default function LandingPage({ onNavigate }: LandingPageProps) {
               {SALES_CONTACT.name} ({SALES_CONTACT.phoneDisplay})
             </div>
           </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+  <OrderUstaadLogo variant="dark" size={26} />
+  <span>— QR Ordering & POS Management</span>
+</div>
 
           <div className="foot-links">
             <button type="button" onClick={() => onNavigate('/privacy')}>

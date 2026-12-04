@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { useAuth } from "@clerk/react";
 import toast from 'react-hot-toast';
 import { playPickupReadyNotification } from '../utils/soundAlerts';
+import { printOrderSlip, type SlipType } from '../utils/thermalPrint';
 
 export interface OrderItem {
   id?: string;
@@ -39,9 +40,38 @@ export default function LiveOrders({
   const [historyOrders, setHistoryOrders] = useState<Order[]>([]);
   const [queueTab, setQueueTab] = useState<'active' | 'history'>('active');
 
+  const [storeName, setStoreName] = useState('');
+
   const { getToken } = useAuth();
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
 
+
+  useEffect(() => {
+    if (!vendorId) return;
+    fetch(`${API_URL}/api/vendors/${vendorId}/profile`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.name) setStoreName(data.name);
+      })
+      .catch(() => {});
+  }, [vendorId, API_URL]);
+
+  const handlePrint = (order: Order, type: SlipType) => {
+    const res = printOrderSlip(
+      {
+        ...order,
+        storeNameFallback: storeName,
+      },
+      type
+    );
+    if (res.warning) {
+      toast(res.warning, { icon: 'ℹ️' });
+    } else if (res.ok && res.usedDriver === 'rawbt') {
+      toast.success(`Sent #${order.token} ${type.toUpperCase()} to Bluetooth printer`);
+    }
+  };
+
+ 
   // Fetch completed orders strictly on demand
   const fetchHistory = async () => {
     try {
@@ -252,32 +282,51 @@ export default function LiveOrders({
                       </div>
                     </div>
 
-                    <div className="pt-2.5 border-t border-[#3A352E]/60 flex gap-2">
-                      {order.kitchenStatus === 'pending' && (
+                    <div className="pt-2.5 border-t border-[#3A352E]/60 space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
                         <button
-                          onClick={() => updateStatus(order.id, 'preparing')}
-                          className="w-full h-10 rounded-lg bg-[#E5B35C] text-[#1A1206] font-bold text-xs active:scale-[0.98] transition-transform"
+                          type="button"
+                          onClick={() => handlePrint(order, 'kot')}
+                          className="h-8 rounded-lg border border-[#3A352E] bg-[#26231F] text-[#F5F0E8] hover:border-[#E5B35C] text-[11px] font-bold active:scale-[0.98] transition-all"
                         >
-                          Start Cooking 🔥
+                          🖨 KOT
                         </button>
-                      )}
+                        <button
+                          type="button"
+                          onClick={() => handlePrint(order, 'bill')}
+                          className="h-8 rounded-lg border border-[#3A352E] bg-[#26231F] text-[#E5B35C] hover:border-[#E5B35C] text-[11px] font-bold active:scale-[0.98] transition-all"
+                        >
+                          🧾 Bill
+                        </button>
+                      </div>
 
-                      {order.kitchenStatus === 'preparing' && (
-                        <>
+                      <div className="flex gap-2">
+                        {order.kitchenStatus === 'pending' && (
                           <button
-                            onClick={() => updateStatus(order.id, 'cancelled')}
-                            className="w-1/3 h-10 rounded-lg bg-red-900/30 text-red-400 border border-red-500/30 font-bold text-xs hover:bg-red-900/50"
+                            onClick={() => updateStatus(order.id, 'preparing')}
+                            className="w-full h-10 rounded-lg bg-[#E5B35C] text-[#1A1206] font-bold text-xs active:scale-[0.98] transition-transform"
                           >
-                            Cancel
+                            Start Cooking 🔥
                           </button>
-                          <button
-                            onClick={() => updateStatus(order.id, 'completed')}
-                            className="w-2/3 h-10 rounded-lg bg-[#5CC97B] text-[#15291B] font-extrabold text-xs active:scale-[0.98] transition-transform"
-                          >
-                            Mark Ready ✅
-                          </button>
-                        </>
-                      )}
+                        )}
+
+                        {order.kitchenStatus === 'preparing' && (
+                          <>
+                            <button
+                              onClick={() => updateStatus(order.id, 'cancelled')}
+                              className="w-1/3 h-10 rounded-lg bg-red-900/30 text-red-400 border border-red-500/30 font-bold text-xs hover:bg-red-900/50"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              onClick={() => updateStatus(order.id, 'completed')}
+                              className="w-2/3 h-10 rounded-lg bg-[#5CC97B] text-[#15291B] font-extrabold text-xs active:scale-[0.98] transition-transform"
+                            >
+                              Mark Ready ✅
+                            </button>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </article>
                 );
@@ -306,9 +355,18 @@ export default function LiveOrders({
                       {hist.items?.map((i) => `${i.qty}× ${i.name}`).join(', ')}
                     </div>
                   </div>
-                  <div className="text-right">
-                    <div className="font-bold text-sm text-[#5CC97B]">₹{hist.total}</div>
-                    <div className="text-[10px] text-[#9A9184]">{hist.paymentMode}</div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    <div className="text-right">
+                      <div className="font-bold text-sm text-[#5CC97B]">₹{hist.total}</div>
+                      <div className="text-[10px] text-[#9A9184]">{hist.paymentMode}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handlePrint(hist, 'bill')}
+                      className="h-9 px-3 rounded-lg border border-[#3A352E] bg-[#26231F] text-[#E5B35C] hover:border-[#E5B35C] text-xs font-bold active:scale-95 transition-all"
+                    >
+                      🧾 Reprint
+                    </button>
                   </div>
                 </div>
               ))

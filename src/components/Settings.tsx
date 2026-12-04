@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { useUser, useAuth } from "@clerk/react";
+import PrinterSettings from './PrinterSettings';
 
 export default function Settings({ vendorId }: { vendorId: string }) {
   const [isLoading, setIsLoading] = useState(true);
@@ -80,6 +81,10 @@ export default function Settings({ vendorId }: { vendorId: string }) {
       </div>
 
       <form onSubmit={handleSave} className="bg-[#13161F] border border-[#1F2330] rounded-2xl p-6 shadow-xl">
+
+      <div className="mt-8">
+        <PrinterSettings defaultStoreName={name} />
+      </div>
         
         {/* Email */}
         <div className="mb-6">

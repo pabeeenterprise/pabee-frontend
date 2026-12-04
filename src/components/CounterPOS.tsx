@@ -2,6 +2,12 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from "@clerk/react";
 import { QRCodeSVG } from 'qrcode.react';
 import toast from 'react-hot-toast';
+import {
+  getPrinterSettings,
+  printOrderSlip,
+  type PrintableOrder,
+  type SlipType,
+} from '../utils/thermalPrint';
 
 interface MenuItem {
   id: string;
@@ -39,6 +45,18 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
   // POS State Machine: 'build' | 'cash' | 'change' | 'upi' | 'done'
   const [step, setStep] = useState<'build' | 'cash' | 'change' | 'upi' | 'done'>('build');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
+  const [lastOrder, setLastOrder] = useState<PrintableOrder | null>(null);
+
+  const handlePrintLast = (type: SlipType, orderOverride?: PrintableOrder) => {
+    const target = orderOverride || lastOrder;
+    if (!target) return;
+    const res = printOrderSlip(target, type);
+    if (res.warning) {
+      toast(res.warning, { icon: 'ℹ️' });
+    } else if (res.ok && res.usedDriver === 'rawbt') {
+      toast.success(`Sent #${target.token} ${type.toUpperCase()} to Bluetooth printer`);
+    }
+  };
 
   // Cart & Modifiers
   const [cart, setCart] = useState<CartItem[]>([]);
@@ -176,6 +194,7 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
     setDiscountAmount(0);
     setSearchCode('');
     setCashGiven(0);
+    setLastOrder(null);
   };
 
   // Submit Counter Order to Authenticated Staff Endpoint
@@ -218,6 +237,31 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
       const tokenNum = String(data.tokenNumber || '1');
       const serverTotal = typeof data.total === 'number' ? data.total : finalTotal;
       setCreatedToken(tokenNum);
+
+      const printableOrder: PrintableOrder = {
+        id: data.id,
+        token: tokenNum,
+        tableId: isParcel ? 'Parcel' : 'Counter',
+        customerName: customerName.trim() || 'Counter Walk-up',
+        paymentMode: mode,
+        total: serverTotal,
+        discountAmount: safeDiscount,
+        packingFee,
+        createdAt: new Date(),
+        storeNameFallback: shopName,
+        items: cart.map((c) => ({ name: c.name, qty: c.qty, price: c.price })),
+      };
+      setLastOrder(printableOrder);
+
+      const printerCfg = getPrinterSettings();
+      if (printerCfg.autoPrintKot) {
+        handlePrintLast('kot', printableOrder);
+        if (printerCfg.autoPrintBill) {
+          toast('KOT printed — tap Print Bill for the customer slip', { icon: '🧾' });
+        }
+      } else if (printerCfg.autoPrintBill) {
+        handlePrintLast('bill', printableOrder);
+      }
 
       // Add to recent orders strip using real DB items
       const newRecent: RecentOrder = {
@@ -314,7 +358,26 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
           {returnChange > 0 ? `Return ₹${returnChange}` : 'Nothing to return'}
         </div>
 
-        <div className="w-full max-w-xs pt-6">
+        <div className="w-full max-w-xs pt-6 space-y-2.5">
+          {lastOrder && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handlePrintLast('kot')}
+                className="h-12 rounded-xl border border-[#3A352E] bg-[#1C1A18] text-[#F5F0E8] hover:border-[#E5B35C] font-bold text-sm active:scale-95 transition-all"
+              >
+                🖨 Print KOT
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePrintLast('bill')}
+                className="h-12 rounded-xl border border-[#E5B35C]/50 bg-[#26231F] text-[#E5B35C] font-bold text-sm active:scale-95 transition-all"
+              >
+                🧾 Print Bill
+              </button>
+            </div>
+          )}
+
           <button
             onClick={() => {
               clearPOS();
@@ -397,7 +460,26 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
         </div>
         <div className="text-sm text-[#C7BFB2] pt-2">Order sent straight to kitchen grill 🔥</div>
 
-        <div className="w-full max-w-xs pt-8">
+        <div className="w-full max-w-xs pt-6 space-y-2.5">
+          {lastOrder && (
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => handlePrintLast('kot')}
+                className="h-12 rounded-xl border border-[#3A352E] bg-[#1C1A18] text-[#F5F0E8] hover:border-[#E5B35C] font-bold text-sm active:scale-95 transition-all"
+              >
+                🖨 Print KOT
+              </button>
+              <button
+                type="button"
+                onClick={() => handlePrintLast('bill')}
+                className="h-12 rounded-xl border border-[#E5B35C]/50 bg-[#26231F] text-[#E5B35C] font-bold text-sm active:scale-95 transition-all"
+              >
+                🧾 Print Bill
+              </button>
+            </div>
+          )}
+
           <button
             onClick={() => {
               clearPOS();

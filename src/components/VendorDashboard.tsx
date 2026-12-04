@@ -6,6 +6,12 @@ import Overview from './Overview';
 import MenuEditor from './MenuEditor';
 import CounterPOS from './CounterPOS';
 import SoundSettings from './SoundSettings';
+import PrinterSettings from './PrinterSettings';
+import {
+  getPrinterSettings,
+  type PrinterSettings as PrinterSettingsConfig,
+} from '../utils/thermalPrint';
+
 import {
   unlockAudio,
   getSoundSettings,
@@ -42,6 +48,15 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
   const [vendorName, setVendorName] = useState('Your Stall');
   const [soundSettings, setSoundSettings] = useState<SoundSettingsConfig>(() => getSoundSettings());
   const soundEnabled = soundSettings.enabled;
+  const [printerSettings, setPrinterSettings] = useState<PrinterSettingsConfig>(() =>
+    getPrinterSettings()
+  );
+  
+  useEffect(() => {
+    if (activeTab === 'more' && moreSubTab === null) {
+      setPrinterSettings(getPrinterSettings());
+    }
+  }, [activeTab, moreSubTab]);
 
   // Global Kitchen Queue State (Stays alive across ALL tabs)
   const [liveOrders, setLiveOrders] = useState<Order[]>([]);
@@ -456,7 +471,11 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
                       ←
                     </button>
                     <h1 className="text-xl font-bold capitalize">
-                      {moreSubTab === 'sounds' ? 'Order Sound Alerts' : moreSubTab.replace('-', ' ')}
+                      {moreSubTab === 'sounds'
+                        ? 'Order Sound Alerts'
+                        : moreSubTab === 'printer'
+                        ? 'Thermal Printer & KOT'
+                        : moreSubTab.replace('-', ' ')}
                     </h1>
                   </div>
 
@@ -471,6 +490,10 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
 
                   {moreSubTab === 'sounds' && (
                     <SoundSettings onSettingsChange={setSoundSettings} />
+                  )}
+
+                  {moreSubTab === 'printer' && (
+                    <PrinterSettings defaultStoreName={vendorName} />
                   )}
                 </div>
               ) : (
@@ -528,6 +551,14 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
                           ? `${activeSoundLabel} · ${soundSettings.volume}%`
                           : 'Muted',
                       },
+                      {
+                        id: 'printer',
+                        icon: '🖨️',
+                        title: 'Thermal Printer & KOT',
+                        desc: `${printerSettings.paperWidth} · ${
+                          printerSettings.driver === 'rawbt' ? 'RawBT Bluetooth' : 'Browser / USB'
+                        }`,
+                      },
                     ].map((opt) => (
                       <button
                         key={opt.id}
@@ -555,66 +586,6 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
             </div>
           )}
         </main>
-
-        {/* 3. MOBILE BOTTOM NAVIGATION */}
-        <nav aria-label="Mobile Navigation" className="md:hidden fixed bottom-0 left-0 right-0 h-16 bg-[#121110] border-t border-[#3A352E] flex items-center justify-around z-40">
-          <button
-            onClick={() => switchTab('orders')}
-            className={`flex flex-col items-center justify-center flex-1 h-full gap-0.5 text-[11px] font-semibold relative ${
-              activeTab === 'orders' ? 'text-[#E5B35C]' : 'text-[#9A9184]'
-            }`}
-          >
-            <span className="text-lg relative">
-              📋
-              {liveOrders.length > 0 && (
-                <span className="absolute -top-1 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#E5B35C] text-[#1A1206] text-[10px] font-black flex items-center justify-center">
-                  {liveOrders.length}
-                </span>
-              )}
-            </span>
-            <span>Orders</span>
-          </button>
-
-          <button
-            onClick={() => switchTab('counter')}
-            className={`flex flex-col items-center justify-center flex-1 h-full gap-0.5 text-[11px] font-semibold ${
-              activeTab === 'counter' ? 'text-[#E5B35C]' : 'text-[#9A9184]'
-            }`}
-          >
-            <span className="text-lg">⚡</span>
-            <span>Counter</span>
-          </button>
-
-          <button
-            onClick={() => switchTab('menu')}
-            className={`flex flex-col items-center justify-center flex-1 h-full gap-0.5 text-[11px] font-semibold ${
-              activeTab === 'menu' ? 'text-[#E5B35C]' : 'text-[#9A9184]'
-            }`}
-          >
-            <span className="text-lg">🍳</span>
-            <span>Menu</span>
-          </button>
-
-          <button
-            onClick={() => switchTab('money')}
-            className={`flex flex-col items-center justify-center flex-1 h-full gap-0.5 text-[11px] font-semibold ${
-              activeTab === 'money' ? 'text-[#E5B35C]' : 'text-[#9A9184]'
-            }`}
-          >
-            <span className="text-lg">💰</span>
-            <span>Money</span>
-          </button>
-
-          <button
-            onClick={() => switchTab('more')}
-            className={`flex flex-col items-center justify-center flex-1 h-full gap-0.5 text-[11px] font-semibold ${
-              activeTab === 'more' ? 'text-[#E5B35C]' : 'text-[#9A9184]'
-            }`}
-          >
-            <span className="text-lg">⚙️</span>
-            <span>More</span>
-          </button>
-        </nav>
       </div>
     </div>
   );

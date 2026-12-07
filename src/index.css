@@ -25,3 +25,86 @@
     color: #1d252d;
   }
 }
+
+/* =========================================================
+   OrderUstaad Vendor Dashboard — Scoped Light Mode (Warm Paper)
+   ========================================================= */
+   [data-vendor-theme="light"] {
+    color-scheme: light;
+    background-color: #FFFBF5;
+    color: #1C1A17;
+  }
+  
+  /* Primary app canvas */
+  [data-vendor-theme="light"] .bg-\[\#121110\],
+  [data-vendor-theme="light"] .bg-\[\#0B0E14\],
+  [data-vendor-theme="light"] .bg-\[\#0a0a0a\] {
+    background-color: #FFFBF5 !important;
+  }
+  
+  /* Cards, panels, modals, top/bottom bars */
+  [data-vendor-theme="light"] .bg-\[\#1C1A18\],
+  [data-vendor-theme="light"] .bg-\[\#13161F\] {
+    background-color: #FFFFFF !important;
+  }
+  
+  /* Elevated surfaces, inputs, pills, secondary buttons */
+  [data-vendor-theme="light"] .bg-\[\#26231F\],
+  [data-vendor-theme="light"] .hover\:bg-\[\#26231F\]:hover,
+  [data-vendor-theme="light"] .active\:bg-\[\#26231F\]:active {
+    background-color: #F6F0E6 !important;
+  }
+  
+  /* Inverted active category pills (CounterPOS) */
+  [data-vendor-theme="light"] .bg-\[\#F5F0E8\] {
+    background-color: #1C1A17 !important;
+  }
+  [data-vendor-theme="light"] .text-\[\#121110\] {
+    color: #FFFBF5 !important;
+  }
+  
+  /* Borders & dividers */
+  [data-vendor-theme="light"] .border-\[\#3A352E\],
+  [data-vendor-theme="light"] .border-\[\#1F2330\],
+  [data-vendor-theme="light"] .border-\[\#2A2E39\] {
+    border-color: #E7DED0 !important;
+  }
+  
+  [data-vendor-theme="light"] .divide-\[\#3A352E\] > :not([hidden]) ~ :not([hidden]),
+[data-vendor-theme="light"] .divide-\[\#3A352E\]\/60 > :not([hidden]) ~ :not([hidden]) {
+  border-color: #E7DED0 !important;
+}
+  
+  /* Primary ink (keep white text intact on colored semantic buttons/badges) */
+  [data-vendor-theme="light"] .text-\[\#F5F0E8\],
+  [data-vendor-theme="light"] .text-white:not([class*="bg-red"]):not([class*="bg-green"]):not([class*="bg-emerald"]):not([class*="bg-blue"]):not([class*="bg-amber"]):not([class*="bg-orange"]):not([class*="bg-indigo"]):not([class*="bg-purple"]):not([class*="bg-pink"]):not([class*="bg-zinc-9"]):not([class*="bg-black"]) {
+    color: #1C1A17 !important;
+  }
+  
+  /* Secondary & muted text */
+  [data-vendor-theme="light"] .text-\[\#C7BFB2\] {
+    color: #5C554B !important;
+  }
+  [data-vendor-theme="light"] .text-\[\#9A9184\],
+  [data-vendor-theme="light"] .text-\[\#7A7266\],
+  [data-vendor-theme="light"] .text-gray-400 {
+    color: #7A7266 !important;
+  }
+  
+  /* High-contrast gold text on light backgrounds (buttons keep bg-[#E5B35C]) */
+  [data-vendor-theme="light"] .text-\[\#E5B35C\] {
+    color: #8A5A00 !important;
+  }
+  
+  /* Green status text tuned for light paper */
+  [data-vendor-theme="light"] .text-\[\#5CC97B\] {
+    color: #146C31 !important;
+  }
+  
+  /* Code shortcut banner in CounterPOS */
+  [data-vendor-theme="light"] .bg-\[\#14223A\] {
+    background-color: #EFF6FF !important;
+  }
+  [data-vendor-theme="light"] .text-\[\#7FB0F0\] {
+    color: #1D4ED8 !important;
+  }

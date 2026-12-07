@@ -1,3 +1,8 @@
+import {
+  getDashboardTheme,
+  saveDashboardTheme,
+  type DashboardTheme,
+} from '../utils/dashboardTheme';
 import { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { useAuth, UserButton } from "@clerk/react";
 import toast from 'react-hot-toast';
@@ -7,6 +12,7 @@ import MenuEditor from './MenuEditor';
 import CounterPOS from './CounterPOS';
 import SoundSettings from './SoundSettings';
 import PrinterSettings from './PrinterSettings';
+
 import {
   getPrinterSettings,
   type PrinterSettings as PrinterSettingsConfig,
@@ -57,6 +63,18 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
       setPrinterSettings(getPrinterSettings());
     }
   }, [activeTab, moreSubTab]);
+
+  const [dashboardTheme, setDashboardTheme] = useState<DashboardTheme>(() =>
+    getDashboardTheme()
+  );
+  
+  const toggleDashboardTheme = () => {
+    setDashboardTheme((prev) => {
+      const next: DashboardTheme = prev === 'dark' ? 'light' : 'dark';
+      saveDashboardTheme(next);
+      return next;
+    });
+  };
 
   // Global Kitchen Queue State (Stays alive across ALL tabs)
   const [liveOrders, setLiveOrders] = useState<Order[]>([]);
@@ -287,15 +305,20 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
 
   if (!isLoaded || !realVendorId || !userId) {
     return (
-      <div className="min-h-screen bg-[#121110] flex items-center justify-center text-[#E5B35C] font-semibold text-lg">
+      <div
+        data-vendor-theme={dashboardTheme}
+        className="min-h-screen bg-[#121110] flex items-center justify-center text-[#E5B35C] font-semibold text-lg"
+      >
         Loading terminal…
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#121110] text-[#F5F0E8] font-sans flex flex-col md:flex-row overflow-hidden">
-
+    <div
+      data-vendor-theme={dashboardTheme}
+      className="min-h-screen bg-[#121110] text-[#F5F0E8] font-sans flex flex-col md:flex-row overflow-hidden"
+    >
       {/* 1. DESKTOP / TABLET SLIM ICON RAIL (5 Core Tabs Only) */}
       <nav aria-label="Sections" className="hidden md:flex flex-col w-20 lg:w-48 border-r border-[#3A352E] bg-[#121110] p-3 gap-2 shrink-0">
         <div className="flex items-center gap-3 px-2 py-3 mb-2 border-b border-[#3A352E]/60">
@@ -457,8 +480,8 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
             </div>
           )}
 
-          {/* TAB 5: MORE OPTIONS */}
-          {activeTab === 'more' && (
+         {/* TAB 5: MORE OPTIONS */}
+         {activeTab === 'more' && (
             <div className="max-w-xl mx-auto p-4 space-y-4 font-sans text-[#F5F0E8]">
               {moreSubTab ? (
                 <div>
@@ -581,11 +604,92 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
                       </button>
                     ))}
                   </div>
+
+                  {/* Standalone Dashboard Theme Card */}
+                  <div className="bg-[#1C1A18] border border-[#3A352E] rounded-2xl px-4 py-3.5 flex items-center justify-between shadow-sm">
+                    <div className="flex items-center gap-3.5 min-w-0 pr-2">
+                      <span className="text-2xl shrink-0">
+                        {dashboardTheme === 'light' ? '☀️' : '🌙'}
+                      </span>
+                      <div className="truncate">
+                        <div className="text-[15px] font-semibold text-white leading-snug">
+                          Dashboard Theme
+                        </div>
+                        <div className="text-xs text-[#9A9184] mt-0.5">
+                          {dashboardTheme === 'light'
+                            ? 'Light mode (best in sunlight)'
+                            : 'Dark mode (low glare)'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={dashboardTheme === 'light'}
+                      aria-label="Toggle dashboard light mode"
+                      onClick={toggleDashboardTheme}
+                      className="inline-flex rounded-xl border border-[#3A352E] bg-[#26231F] p-1 text-xs font-bold shrink-0"
+                    >
+                      <span
+                        className={`px-2.5 py-1.5 rounded-lg transition-colors ${
+                          dashboardTheme === 'dark'
+                            ? 'bg-[#E5B35C] text-[#1A1206]'
+                            : 'text-[#9A9184]'
+                        }`}
+                      >
+                        Dark
+                      </span>
+                      <span
+                        className={`px-2.5 py-1.5 rounded-lg transition-colors ${
+                          dashboardTheme === 'light'
+                            ? 'bg-[#E5B35C] text-[#1A1206]'
+                            : 'text-[#9A9184]'
+                        }`}
+                      >
+                        Light
+                      </span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
           )}
         </main>
+
+        {/* Mobile Bottom Navigation Bar */}
+        <nav
+          aria-label="Mobile navigation"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-30 h-16 bg-[#1C1A18] border-t border-[#3A352E] grid grid-cols-5 px-1"
+        >
+          {[
+            { id: 'orders' as const, icon: '📋', label: 'Orders', badge: liveOrders.length },
+            { id: 'counter' as const, icon: '⚡', label: 'Counter', badge: 0 },
+            { id: 'menu' as const, icon: '🍳', label: 'Menu', badge: 0 },
+            { id: 'money' as const, icon: '💰', label: 'Cash', badge: 0 },
+            { id: 'more' as const, icon: '⚙️', label: 'More', badge: 0 },
+          ].map((tab) => {
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => switchTab(tab.id)}
+                className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold transition-colors ${
+                  isActive ? 'text-[#E5B35C]' : 'text-[#9A9184]'
+                }`}
+              >
+                <span className="text-lg leading-none">{tab.icon}</span>
+                <span>{tab.label}</span>
+                {tab.badge > 0 && (
+                  <span className="absolute top-1.5 right-3 min-w-[18px] h-[18px] px-1 rounded-full bg-[#E5B35C] text-[#1A1206] text-[10px] font-black grid place-items-center tabular-nums">
+                    {tab.badge}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
       </div>
     </div>
   );

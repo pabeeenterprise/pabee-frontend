@@ -73,6 +73,7 @@ export default function Checkout({
   const { cart, updateQty, addToCart, clearCart } = useCart();
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [vendorName, setVendorName] = useState('OrderUstaad');
+  const [showOrderDetails, setShowOrderDetails] = useState(false);
 
   // Auto-fill from previous visit on this phone
   const [customerName, setCustomerName] = useState(
@@ -100,6 +101,11 @@ export default function Checkout({
   const requirePhone = vendorPayment?.requireCustomerPhone ?? true;
 
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
+
+  // Always start at the top of checkout even if CustomerMenu was scrolled down
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
 
   // 1. Parallel Bootstrap: Menu, Promos, Public Payment Config & Outlet Name
   useEffect(() => {
@@ -163,6 +169,10 @@ export default function Checkout({
   // Computations (Display only — backend recomputes authoritatively)
   const itemTotal = useMemo(
     () => cart.reduce((sum, item) => sum + item.price * item.qty, 0),
+    [cart]
+  );
+  const totalItemsCount = useMemo(
+    () => cart.reduce((sum, item) => sum + item.qty, 0),
     [cart]
   );
   const packingFee = packIt ? PACKING_FEE_INR : 0;
@@ -323,7 +333,6 @@ export default function Checkout({
         return false;
       }
 
-      // Remember clean name & 10-digit phone for the customer's next visit
       if (customerName.trim()) {
         localStorage.setItem('ou_customer_name', customerName.trim());
       }
@@ -402,7 +411,6 @@ export default function Checkout({
         const isLoaded = await loadRazorpayScript();
         if (!isLoaded) throw new Error('Razorpay failed to load');
 
-        // Backend calculates authoritative amount from DB items, promo & packIt
         const orderRes = await fetch(`${API_URL}/api/checkout/razorpay`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -467,7 +475,7 @@ export default function Checkout({
   };
 
   return (
-    <div className="min-h-screen bg-[#FFFBF5] dark:bg-[#121110] text-[#1C1A17] dark:text-[#F5F0E8] pb-36 font-sans">
+    <div className="min-h-screen bg-[#FFFBF5] dark:bg-[#121110] text-[#1C1A17] dark:text-[#F5F0E8] pb-32 font-sans">
       <div className="max-w-xl mx-auto">
         {/* Top Navigation Bar (`topbar`) */}
         <div className="sticky top-0 z-20 bg-[#FFFBF5] dark:bg-[#121110] border-b border-[#E7DED0] dark:border-[#3A352E] px-4 py-2 flex items-center gap-2">
@@ -495,203 +503,223 @@ export default function Checkout({
           </button>
         </div>
 
-        {/* 3-Column Itemized Cart Lines (`cline`) */}
-        <div className="divide-y divide-[#E7DED0] dark:divide-[#3A352E] bg-white dark:bg-[#1C1A18] border-b border-[#E7DED0] dark:border-[#3A352E]">
-          {cart.length === 0 ? (
-            <div className="p-8 text-center text-[#7A7266] dark:text-[#9A9184]">
-              Your cart is empty.
-            </div>
-          ) : (
-            cart.map((item) => (
-              <div
-                key={item.id}
-                className="grid grid-cols-[16px_1fr_auto] gap-3 p-4 items-start"
-              >
-                <span
-                  role="img"
-                  aria-label={item.veg ? 'Veg' : 'Non-veg'}
-                  className={`w-4 h-4 mt-1 border-[1.5px] rounded-[2px] inline-grid place-items-center shrink-0 ${
-                    item.veg ? 'border-[#0F8A3C]' : 'border-[#7A3E12]'
-                  }`}
-                >
-                  <span
-                    className={`w-[7px] h-[7px] ${
-                      item.veg
-                        ? 'rounded-full bg-[#0F8A3C]'
-                        : 'bg-[#7A3E12] [clip-path:polygon(50%_0,100%_100%,0_100%)]'
-                    }`}
-                  />
-                </span>
-
-                <div className="min-w-0">
-                  <div className="text-base font-semibold leading-tight truncate">{item.name}</div>
-                  <div className="text-sm font-bold tabular-nums mt-1 text-[#1C1A17] dark:text-[#F5F0E8]">
-                    ₹{item.price * item.qty}
-                  </div>
-                </div>
-
-                <div className="w-24 h-9 rounded-lg bg-[#E5B35C] text-[#1A1206] flex items-center justify-between font-bold shadow-sm tabular-nums shrink-0">
-                  <button
-                    onClick={() => updateQty(item.id, -1)}
-                    className="w-[34px] h-9 text-xl text-center active:scale-90"
-                    aria-label="Decrease quantity"
-                  >
-                    −
-                  </button>
-                  <span className="text-sm">{item.qty}</span>
-                  <button
-                    onClick={() => updateQty(item.id, 1)}
-                    className="w-[34px] h-9 text-xl text-center active:scale-90"
-                    aria-label="Increase quantity"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-            ))
-          )}
-        </div>
-
-        {/* Prototype Cross-Sell Carousel ("Often ordered with this") */}
-        {crossSells.length > 0 && (
-          <div className="mt-4">
-            <div className="text-[15px] font-semibold px-4 mb-2 text-[#5C554B] dark:text-[#C7BFB2]">
-              Often ordered with this
-            </div>
-            <div className="flex gap-2.5 overflow-x-auto px-4 pb-2 no-scrollbar">
-              {crossSells.map((dish) => (
-                <div
-                  key={dish.id}
-                  className="shrink-0 w-32 border border-[#E7DED0] dark:border-[#3A352E] rounded-xl bg-white dark:bg-[#1C1A18] p-2 flex flex-col justify-between shadow-sm"
-                >
-                  <div
-                    style={{ backgroundColor: getTint(dish.id) }}
-                    className="w-full h-16 rounded-lg grid place-items-center font-bold text-2xl text-[#5C554B]"
-                  >
-                    {(dish.name || '?')[0]?.toUpperCase()}
-                  </div>
-                  <div className="text-sm font-semibold leading-tight line-clamp-2 mt-1.5 min-h-[36px]">
-                    {dish.name}
-                  </div>
-                  <div className="text-sm font-bold tabular-nums my-1">₹{dish.price}</div>
-                  <button
-                    onClick={() => addToCart(dish)}
-                    className="w-full h-9 rounded-lg bg-[#1C1A17] dark:bg-[#F5F0E8] text-[#FFFBF5] dark:text-[#121110] font-semibold text-sm active:scale-95 transition-transform"
-                  >
-                    + Add
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Prototype Prep Time Badge (`box` + `eta`) */}
-        <div className="mx-4 mt-4 p-4 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm flex items-center gap-2 font-semibold text-[15px]">
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
+        {/* Compact Collapsible Summary Bar (Collapsed by default so Details + Pay appear immediately) */}
+        <div className="mx-4 mt-3 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowOrderDetails((v) => !v)}
+            className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left"
           >
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 7v5l3 2" />
-          </svg>
-          <span>
-            {packIt ? 'Parcel · ' : ''}Ready in about {prepEstimate} min
-          </span>
-        </div>
-
-        {/* Prototype Bill Breakdown Box (`box` + `brow`) */}
-        <div className="mx-4 mt-3 p-4 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm space-y-1.5">
-          <div className="flex justify-between text-[15px] tabular-nums">
-            <span>Item total</span>
-            <span>₹{itemTotal}</span>
-          </div>
-
-          {appliedPromoCode && (
-            <div className="flex justify-between text-[15px] font-semibold text-[#146C31] dark:text-[#5CC97B] tabular-nums">
-              <span className="flex items-center gap-1.5">
-                ✓ Offer: {appliedPromoCode}
-                <button
-                  onClick={handleRemovePromo}
-                  className="text-xs text-red-500 underline ml-1 font-normal"
-                >
-                  Remove
-                </button>
-              </span>
-              <span>−₹{discountAmount}</span>
+            <div className="min-w-0">
+              <div className="text-sm font-bold tabular-nums flex items-center gap-2 flex-wrap">
+                <span>
+                  {totalItemsCount === 1 ? '1 item' : `${totalItemsCount} items`} · ₹{finalTotal}
+                </span>
+                {discountAmount > 0 && (
+                  <span className="text-xs font-semibold text-[#146C31] dark:text-[#5CC97B]">
+                    (−₹{discountAmount})
+                  </span>
+                )}
+              </div>
+              <div className="text-xs text-[#7A7266] dark:text-[#9A9184] truncate">
+                {cart.length > 0
+                  ? `${cart.map((c) => `${c.qty}× ${c.name}`).join(', ')} · ~${prepEstimate} min`
+                  : 'Your cart is empty'}
+              </div>
             </div>
-          )}
 
-          {packIt && (
-            <div className="flex justify-between text-[15px] tabular-nums">
-              <span>Packing</span>
-              <span>+₹{PACKING_FEE_INR}</span>
-            </div>
-          )}
+            <span className="shrink-0 text-xs font-bold text-[#8A5A00] dark:text-[#E5B35C]">
+              {showOrderDetails ? 'Hide ▲' : 'Edit / Promo ▼'}
+            </span>
+          </button>
 
-          <div className="flex justify-between text-xs text-[#7A7266] dark:text-[#9A9184] py-1">
-            <span>Taxes included</span>
-            <span></span>
-          </div>
-
-          <div className="flex justify-between items-center text-xl font-bold tabular-nums pt-2.5 border-t border-[#E7DED0] dark:border-[#3A352E]">
-            <span>To pay</span>
-            <span className="text-[#8A5A00] dark:text-[#E5B35C]">₹{finalTotal}</span>
-          </div>
-
-          <div className="pt-2">
-            {!showCodeInput && !appliedPromoCode ? (
-              <button
-                onClick={() => setShowCodeInput(true)}
-                className="text-sm font-semibold text-[#8A5A00] dark:text-[#E5B35C] hover:underline"
-              >
-                Have a code?
-              </button>
-            ) : !appliedPromoCode ? (
-              <div className="space-y-2 mt-2">
-                {availablePromos.length > 0 && (
-                  <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
-                    {availablePromos.map((p) => (
-                      <button
-                        key={p.id}
-                        onClick={() => {
-                          setPromoCode(p.code);
-                          handleApplyPromo(p.code);
-                        }}
-                        className="shrink-0 px-3 py-1 rounded-full border border-[#E7DED0] dark:border-[#3A352E] text-xs font-semibold bg-[#F6F0E6] dark:bg-[#26231F]"
+          {showOrderDetails && (
+            <div className="border-t border-[#E7DED0] dark:border-[#3A352E]">
+              {/* Itemized Cart Lines */}
+              <div className="divide-y divide-[#E7DED0] dark:divide-[#3A352E]">
+                {cart.length === 0 ? (
+                  <div className="p-6 text-center text-sm text-[#7A7266] dark:text-[#9A9184]">
+                    Your cart is empty.
+                  </div>
+                ) : (
+                  cart.map((item) => (
+                    <div
+                      key={item.id}
+                      className="grid grid-cols-[16px_1fr_auto] gap-3 p-3.5 items-start"
+                    >
+                      <span
+                        role="img"
+                        aria-label={item.veg ? 'Veg' : 'Non-veg'}
+                        className={`w-4 h-4 mt-1 border-[1.5px] rounded-[2px] inline-grid place-items-center shrink-0 ${
+                          item.veg ? 'border-[#0F8A3C]' : 'border-[#7A3E12]'
+                        }`}
                       >
-                        ⚡ {p.code} ({p.type === 'FLAT' ? `₹${p.value}` : `${p.value}%`} off)
+                        <span
+                          className={`w-[7px] h-[7px] ${
+                            item.veg
+                              ? 'rounded-full bg-[#0F8A3C]'
+                              : 'bg-[#7A3E12] [clip-path:polygon(50%_0,100%_100%,0_100%)]'
+                          }`}
+                        />
+                      </span>
+
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold leading-tight truncate">
+                          {item.name}
+                        </div>
+                        <div className="text-xs font-bold tabular-nums mt-0.5 text-[#7A7266] dark:text-[#9A9184]">
+                          ₹{item.price * item.qty}
+                        </div>
+                      </div>
+
+                      <div className="w-24 h-8 rounded-lg bg-[#E5B35C] text-[#1A1206] flex items-center justify-between font-bold shadow-sm tabular-nums shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => updateQty(item.id, -1)}
+                          className="w-8 h-8 text-lg text-center active:scale-90"
+                          aria-label="Decrease quantity"
+                        >
+                          −
+                        </button>
+                        <span className="text-xs">{item.qty}</span>
+                        <button
+                          type="button"
+                          onClick={() => updateQty(item.id, 1)}
+                          className="w-8 h-8 text-lg text-center active:scale-90"
+                          aria-label="Increase quantity"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* Bill Breakdown + Promo Code */}
+              <div className="p-3.5 border-t border-[#E7DED0] dark:border-[#3A352E] space-y-1.5 text-sm">
+                <div className="flex justify-between tabular-nums">
+                  <span>Item total</span>
+                  <span>₹{itemTotal}</span>
+                </div>
+
+                {appliedPromoCode && (
+                  <div className="flex justify-between font-semibold text-[#146C31] dark:text-[#5CC97B] tabular-nums">
+                    <span className="flex items-center gap-1.5">
+                      ✓ Offer: {appliedPromoCode}
+                      <button
+                        type="button"
+                        onClick={handleRemovePromo}
+                        className="text-xs text-red-500 underline ml-1 font-normal"
+                      >
+                        Remove
                       </button>
-                    ))}
+                    </span>
+                    <span>−₹{discountAmount}</span>
                   </div>
                 )}
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    placeholder="Enter code"
-                    value={promoCode}
-                    onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
-                    className="flex-1 h-11 rounded-lg border border-[#E7DED0] dark:border-[#3A352E] bg-[#F6F0E6] dark:bg-[#26231F] px-3 text-sm uppercase outline-none focus:border-[#E5B35C]"
-                  />
-                  <button
-                    onClick={() => handleApplyPromo()}
-                    disabled={!promoCode.trim()}
-                    className="px-4 h-11 rounded-lg bg-[#1C1A17] dark:bg-[#F5F0E8] text-[#FFFBF5] dark:text-[#121110] font-semibold text-sm disabled:opacity-40"
-                  >
-                    Apply
-                  </button>
+
+                {packIt && (
+                  <div className="flex justify-between tabular-nums">
+                    <span>Packing</span>
+                    <span>+₹{PACKING_FEE_INR}</span>
+                  </div>
+                )}
+
+                <div className="flex justify-between items-center text-base font-bold tabular-nums pt-2 border-t border-[#E7DED0] dark:border-[#3A352E]">
+                  <span>To pay (taxes incl.)</span>
+                  <span className="text-[#8A5A00] dark:text-[#E5B35C]">₹{finalTotal}</span>
+                </div>
+
+                <div className="pt-1.5">
+                  {!showCodeInput && !appliedPromoCode ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowCodeInput(true)}
+                      className="text-xs font-semibold text-[#8A5A00] dark:text-[#E5B35C] hover:underline"
+                    >
+                      Have a promo code?
+                    </button>
+                  ) : !appliedPromoCode ? (
+                    <div className="space-y-2 mt-1.5">
+                      {availablePromos.length > 0 && (
+                        <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1">
+                          {availablePromos.map((p) => (
+                            <button
+                              key={p.id}
+                              type="button"
+                              onClick={() => {
+                                setPromoCode(p.code);
+                                handleApplyPromo(p.code);
+                              }}
+                              className="shrink-0 px-3 py-1 rounded-full border border-[#E7DED0] dark:border-[#3A352E] text-xs font-semibold bg-[#F6F0E6] dark:bg-[#26231F]"
+                            >
+                              ⚡ {p.code} ({p.type === 'FLAT' ? `₹${p.value}` : `${p.value}%`} off)
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          placeholder="Enter code"
+                          value={promoCode}
+                          onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                          className="flex-1 h-10 rounded-lg border border-[#E7DED0] dark:border-[#3A352E] bg-[#F6F0E6] dark:bg-[#26231F] px-3 text-sm uppercase outline-none focus:border-[#E5B35C]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleApplyPromo()}
+                          disabled={!promoCode.trim()}
+                          className="px-4 h-10 rounded-lg bg-[#1C1A17] dark:bg-[#F5F0E8] text-[#FFFBF5] dark:text-[#121110] font-semibold text-sm disabled:opacity-40"
+                        >
+                          Apply
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
                 </div>
               </div>
-            ) : null}
-          </div>
+
+              {/* Cross-Sells inside expanded drawer so payment stays above the fold */}
+              {crossSells.length > 0 && (
+                <div className="py-3 border-t border-[#E7DED0] dark:border-[#3A352E]">
+                  <div className="text-xs font-semibold px-3.5 mb-2 text-[#5C554B] dark:text-[#C7BFB2]">
+                    Often ordered with this
+                  </div>
+                  <div className="flex gap-2.5 overflow-x-auto px-3.5 pb-1 no-scrollbar">
+                    {crossSells.map((dish) => (
+                      <div
+                        key={dish.id}
+                        className="shrink-0 w-28 border border-[#E7DED0] dark:border-[#3A352E] rounded-xl bg-[#FFFBF5] dark:bg-[#121110] p-2 flex flex-col justify-between"
+                      >
+                        <div
+                          style={{ backgroundColor: getTint(dish.id) }}
+                          className="w-full h-12 rounded-lg grid place-items-center font-bold text-xl text-[#5C554B]"
+                        >
+                          {(dish.name || '?')[0]?.toUpperCase()}
+                        </div>
+                        <div className="text-xs font-semibold leading-tight line-clamp-2 mt-1.5 min-h-[30px]">
+                          {dish.name}
+                        </div>
+                        <div className="text-xs font-bold tabular-nums my-1">₹{dish.price}</div>
+                        <button
+                          type="button"
+                          onClick={() => addToCart(dish)}
+                          className="w-full h-8 rounded-lg bg-[#1C1A17] dark:bg-[#F5F0E8] text-[#FFFBF5] dark:text-[#121110] font-semibold text-xs active:scale-95 transition-transform"
+                        >
+                          + Add
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Diner Details Box (`box`) — wrapped in <form> for 1-tap mobile autofill */}
+        {/* Diner Details Box (`box`) — Visible immediately above the fold */}
         <form
           autoComplete="on"
           onSubmit={(e) => e.preventDefault()}
@@ -780,7 +808,7 @@ export default function Checkout({
           </button>
         </form>
 
-        {/* Prototype Payment Method Radios (`pc`) */}
+        {/* Payment Method Radios (`pc`) — Visible immediately below Diner Details */}
         <div className="mx-4 mt-3 p-4 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm space-y-2.5">
           <div className="text-[15px] font-semibold text-[#5C554B] dark:text-[#C7BFB2] mb-1">
             Pay by
@@ -863,7 +891,7 @@ export default function Checkout({
           </button>
         </div>
 
-        {/* Prototype Sticky Bottom Action Bar (`bottom`) */}
+        {/* Sticky Bottom Action Bar (`bottom`) */}
         <div className="fixed left-0 right-0 bottom-0 bg-[#FFFBF5] dark:bg-[#121110] border-t border-[#E7DED0] dark:border-[#3A352E] px-4 pt-2.5 pb-5 z-30 max-w-xl mx-auto">
           {discountAmount > 0 && (
             <div className="h-9 rounded-lg bg-[#E7F4EA] dark:bg-[#15291B] text-[#146C31] dark:text-[#5CC97B] font-semibold text-xs flex items-center justify-center gap-1.5 mb-2">

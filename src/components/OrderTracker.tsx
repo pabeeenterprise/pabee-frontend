@@ -1,7 +1,10 @@
+
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { playCustomerReadyAlert, unlockAudio } from '../utils/soundAlerts';
 import { isWebPushSupported, subscribeForOrderPush } from '../utils/webPush';
+import { parseCustomerLink, type ParsedCustomerLink } from '../utils/customerLinks';
+import LinkPlatformIcon from './LinkPlatformIcon';
 
 interface TrackedItem {
   name: string;
@@ -10,19 +13,20 @@ interface TrackedItem {
 }
 
 interface OrderStatusPayload {
-  id: string;
-  token: number | string;
-  status?: string;
-  kitchenStatus?: string;
-  paymentMode?: string;
-  total?: number;
-  vendorName?: string;
-  items?: TrackedItem[];
-  nowMakingToken?: number | string | null;
-  queueTokens?: Array<number | string>;
-  aheadCount?: number;
-  etaMinutes?: number;
-}
+    id: string;
+    token: number | string;
+    status?: string;
+    kitchenStatus?: string;
+    paymentMode?: string;
+    total?: number;
+    vendorName?: string;
+    customerLinks?: string[];
+    items?: TrackedItem[];
+    nowMakingToken?: number | string | null;
+    queueTokens?: Array<number | string>;
+    aheadCount?: number;
+    etaMinutes?: number;
+  }
 
 type AlertCardState = 'off' | 'on' | 'blocked' | 'unsupported';
 
@@ -132,6 +136,14 @@ export default function OrderTracker({
   const isReady = status === 'ready' || status === 'completed';
   const isMaking = status === 'preparing' || isReady;
   const isCancelled = status === 'cancelled' || status === 'rejected';
+  const parsedLinks = useMemo<ParsedCustomerLink[]>(
+    () =>
+      (data.customerLinks ?? [])
+        .map((url: string) => parseCustomerLink(url))
+        .filter((item): item is ParsedCustomerLink => item !== null)
+        .slice(0, 3),
+    [data.customerLinks]
+  );
 
   // One-time foreground chime + vibration when food becomes ready
   useEffect(() => {
@@ -679,15 +691,75 @@ export default function OrderTracker({
           </section>
         )}
 
-        {/* Bottom Action */}
-        <button
-          type="button"
-          onClick={onBackToMenu}
-          className="w-full h-12 rounded-xl border border-[#E5E7EB] bg-white text-sm font-bold text-[#111827] flex items-center justify-center gap-1.5 hover:bg-[#F9FAFB] active:scale-[0.99] transition-all"
+{isReady && parsedLinks.length > 0 && (
+  <section className="mb-4 space-y-2.5">
+    <h3 className="text-[15px] font-bold text-[#111827] px-0.5">
+      Liked it? Stay in touch
+    </h3>
+
+    <div className="space-y-2.5">
+      {parsedLinks.map((link, idx) => (
+        <a
+          key={`${link.url}-${idx}`}
+          href={link.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="w-full rounded-2xl border border-[#E5E7EB] bg-white px-3.5 py-3 flex items-center gap-3.5 hover:bg-[#F9FAFB] active:scale-[0.99] transition-all"
         >
-          <span>+</span>
-          <span>Order something more</span>
-        </button>
+          <LinkPlatformIcon
+            platform={link.platform}
+            bgColor={link.bgColor}
+            textColor={link.textColor}
+            borderColor={link.borderColor}
+            size={42}
+          />
+
+          <div className="flex-1 min-w-0">
+            <div className="text-sm font-bold text-[#111827] truncate">
+              {link.title}
+            </div>
+            <div className="text-xs text-[#6B7280] truncate mt-0.5">
+              {link.subtitle}
+            </div>
+          </div>
+
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#9CA3AF"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            className="shrink-0"
+            aria-hidden="true"
+          >
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            <polyline points="15 3 21 3 21 9" />
+            <line x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </a>
+      ))}
+    </div>
+  </section>
+)}
+
+{/* Bottom Action */}
+<button
+  type="button"
+  onClick={onBackToMenu}
+  className="w-full h-12 rounded-xl border border-[#E5E7EB] bg-white text-sm font-bold text-[#111827] flex items-center justify-center gap-1.5 hover:bg-[#F9FAFB] active:scale-[0.99] transition-all"
+>
+  {isReady ? (
+    <span>See the full menu</span>
+  ) : (
+    <>
+      <span>+</span>
+      <span>Order something more</span>
+    </>
+  )}
+</button>
       </div>
     </div>
   );

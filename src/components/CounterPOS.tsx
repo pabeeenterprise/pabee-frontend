@@ -42,8 +42,8 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
   const [shopName, setShopName] = useState('Your Stall');
   const [isLoading, setIsLoading] = useState(true);
 
-  // POS State Machine: 'build' | 'cash' | 'change' | 'upi' | 'done'
-  const [step, setStep] = useState<'build' | 'cash' | 'change' | 'upi' | 'done'>('build');
+  // POS State Machine: 'build' | 'upi' | 'done'
+  const [step, setStep] = useState<'build' | 'upi' | 'done'>('build');
   const [createdToken, setCreatedToken] = useState<string | null>(null);
   const [lastOrder, setLastOrder] = useState<PrintableOrder | null>(null);
 
@@ -69,9 +69,9 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
   const [showDiscountSheet, setShowDiscountSheet] = useState(false);
   const [isPanelOpen, setIsPanelOpen] = useState(false);
 
-  // Cash Calculation
-  const [cashGiven, setCashGiven] = useState(0);
+  // Submission lock (ref prevents double-taps before React re-renders)
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   // Real session recent orders only (no fake hardcoded menu IDs)
   const [recentOrders, setRecentOrders] = useState<RecentOrder[]>([]);
@@ -193,17 +193,18 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
     setIsParcel(false);
     setDiscountAmount(0);
     setSearchCode('');
-    setCashGiven(0);
     setLastOrder(null);
   };
 
   // Submit Counter Order to Authenticated Staff Endpoint
-  const submitOrder = async (mode: 'CASH' | 'UPI', paidCashAmount = 0) => {
+  const submitOrder = async (mode: 'CASH' | 'UPI') => {
+    if (submittingRef.current || isSubmitting) return;
     if (cart.length === 0) {
       toast.error('Cart is empty');
       return;
     }
 
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       const token = await getToken();
@@ -230,7 +231,6 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
 
       if (!res.ok) {
         toast.error(data.error || 'Failed to place order');
-        setIsSubmitting(false);
         return;
       }
 
@@ -271,20 +271,11 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
       };
       setRecentOrders((prev) => [newRecent, ...prev.slice(0, 4)]);
 
-      // Use paidCashAmount parameter directly (avoids React setState lag)
-      if (mode === 'CASH') {
-        const changeDue = paidCashAmount - serverTotal;
-        if (changeDue > 0) {
-          setStep('change');
-        } else {
-          setStep('done');
-        }
-      } else {
-        setStep('done');
-      }
+      setStep('done');
     } catch {
       toast.error('Network failure submitting order');
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -298,102 +289,7 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
   }
 
   // ==========================================
-  // STEP 2: CASH GIVEN SELECTION
-  // ==========================================
-  if (step === 'cash') {
-    const cashOptions = [finalTotal, 50, 100, 200, 500, 2000].filter(
-      (n, idx, arr) => n >= finalTotal && arr.indexOf(n) === idx
-    );
-
-    return (
-      <div className="p-4 max-w-md mx-auto space-y-4 font-sans text-[#F5F0E8]">
-        <button
-          onClick={() => setStep('build')}
-          className="min-h-[40px] px-4 rounded-full border border-[#3A352E] bg-[#1C1A18] text-sm font-semibold"
-        >
-          ← Back
-        </button>
-
-        <div className="bg-[#1C1A18] border border-[#3A352E] rounded-xl p-5 text-center">
-          <div className="text-xs uppercase font-bold text-[#9A9184] tracking-wider">To pay</div>
-          <div className="text-4xl font-extrabold text-[#E5B35C] tabular-nums mt-1">
-            ₹{finalTotal}
-          </div>
-        </div>
-
-        <h3 className="text-base font-semibold pt-2">Customer gave</h3>
-
-        <div className="grid grid-cols-2 gap-2">
-          {cashOptions.map((amt) => (
-            <button
-              key={amt}
-              disabled={isSubmitting}
-              onClick={() => {
-                setCashGiven(amt);
-                submitOrder('CASH', amt);
-              }}
-              className="min-h-[64px] rounded-xl border border-[#3A352E] bg-[#1C1A18] font-bold text-xl tabular-nums hover:border-[#E5B35C] active:scale-95 transition-all flex items-center justify-center disabled:opacity-40"
-            >
-              {amt === finalTotal ? `₹${amt} exact` : `₹${amt}`}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // STEP 3: CHANGE RETURN SCREEN
-  // ==========================================
-  if (step === 'change') {
-    const returnChange = Math.max(0, cashGiven - finalTotal);
-
-    return (
-      <div className="min-h-[75vh] flex flex-col items-center justify-center p-6 text-center font-sans text-[#F5F0E8] space-y-3">
-        <div className="text-sm font-semibold text-[#9A9184]">
-          Token #{createdToken} · Customer gave ₹{cashGiven}
-        </div>
-
-        <div className="text-5xl font-black text-[#5CC97B] tabular-nums py-2">
-          {returnChange > 0 ? `Return ₹${returnChange}` : 'Nothing to return'}
-        </div>
-
-        <div className="w-full max-w-xs pt-6 space-y-2.5">
-          {lastOrder && (
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handlePrintLast('kot')}
-                className="h-12 rounded-xl border border-[#3A352E] bg-[#1C1A18] text-[#F5F0E8] hover:border-[#E5B35C] font-bold text-sm active:scale-95 transition-all"
-              >
-                🖨 Print KOT
-              </button>
-              <button
-                type="button"
-                onClick={() => handlePrintLast('bill')}
-                className="h-12 rounded-xl border border-[#E5B35C]/50 bg-[#26231F] text-[#E5B35C] font-bold text-sm active:scale-95 transition-all"
-              >
-                🧾 Print Bill
-              </button>
-            </div>
-          )}
-
-          <button
-            onClick={() => {
-              clearPOS();
-              setStep('build');
-            }}
-            className="w-full h-16 rounded-xl bg-[#E5B35C] text-[#1A1206] font-bold text-lg active:scale-95 transition-transform"
-          >
-            Next customer →
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // ==========================================
-  // STEP 4: REAL SCANNABLE CUSTOMER UPI QR CODE
+  // STEP 2: REAL SCANNABLE CUSTOMER UPI QR CODE
   // ==========================================
   if (step === 'upi') {
     const hasValidUpi = Boolean(upiId && upiId.includes('@'));
@@ -404,8 +300,9 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
     return (
       <div className="p-4 max-w-md mx-auto space-y-4 font-sans text-[#F5F0E8]">
         <button
+          disabled={isSubmitting}
           onClick={() => setStep('build')}
-          className="min-h-[40px] px-4 rounded-full border border-[#3A352E] bg-[#1C1A18] text-sm font-semibold"
+          className="min-h-[40px] px-4 rounded-full border border-[#3A352E] bg-[#1C1A18] text-sm font-semibold disabled:opacity-40"
         >
           ← Back
         </button>
@@ -449,7 +346,7 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
   }
 
   // ==========================================
-  // STEP 5: TOKEN ISSUED SCREEN
+  // STEP 3: TOKEN ISSUED SCREEN
   // ==========================================
   if (step === 'done') {
     return (
@@ -744,15 +641,15 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
 
         <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[#3A352E]">
           <button
-            disabled={cart.length === 0}
-            onClick={() => setStep('cash')}
+            disabled={cart.length === 0 || isSubmitting}
+            onClick={() => submitOrder('CASH')}
             className="h-16 rounded-xl bg-[#E5B35C] text-[#1A1206] font-extrabold text-lg flex items-center justify-center tabular-nums active:scale-95 transition-transform disabled:opacity-40"
           >
-            Cash ₹{finalTotal}
+            {isSubmitting ? 'Placing…' : `Cash ₹${finalTotal}`}
           </button>
 
           <button
-            disabled={cart.length === 0}
+            disabled={cart.length === 0 || isSubmitting}
             onClick={() => setStep('upi')}
             className="h-16 rounded-xl bg-[#E5B35C] text-[#1A1206] font-extrabold text-lg flex items-center justify-center tabular-nums active:scale-95 transition-transform disabled:opacity-40"
           >

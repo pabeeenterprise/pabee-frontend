@@ -40,9 +40,11 @@ const getTint = (id: string) => {
 export default function CustomerMenu({
   vendorId,
   onGoToCheckout,
+  onOpenTracker,
 }: {
   vendorId: string;
   onGoToCheckout: () => void;
+  onOpenTracker?: (orderId: string, vendorName?: string) => void;
 }) {
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [vendorProfile, setVendorProfile] = useState<VendorProfile | null>(null);
@@ -447,7 +449,7 @@ export default function CustomerMenu({
           </div>
         )}
 
-        {/* 3. FIXED LIVE ORDER TRACKER (Pending, Preparing, Ready/Completed, Cancelled + Late Push) */}
+        {/* 3. FIXED LIVE ORDER TRACKER (Pending, Preparing, Ready/Completed, Cancelled + Open Tracker Link) */}
         {activeOrderId && (
           <div className="px-4 mt-3">
             <div className={`rounded-xl p-4 border ${themeVars.surface} ${themeVars.border} shadow-sm space-y-3`}>
@@ -507,6 +509,18 @@ export default function CustomerMenu({
                   )}
                 </div>
               </div>
+
+              {onOpenTracker && !isOrderCancelled && (
+                <button
+                  type="button"
+                  onClick={() => onOpenTracker(activeOrderId, vendorProfile.name)}
+                  className={`w-full pt-2.5 border-t ${themeVars.border} text-xs font-bold flex items-center justify-between`}
+                  style={{ color: accent }}
+                >
+                  <span>Track live queue & alerts</span>
+                  <span>Open →</span>
+                </button>
+              )}
 
               {pushSupported && !isOrderDone && !isOrderCancelled && (
                 <div className={`pt-2.5 border-t ${themeVars.border} flex items-center justify-between gap-2`}>

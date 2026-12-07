@@ -6,6 +6,7 @@ import type { LegalPageKey } from './components/LegalPages';
 
 // Lazy-load non-menu routes so QR diners only download CustomerMenu on scan
 const Checkout = lazy(() => import('./components/Checkout'));
+const OrderTracker = lazy(() => import('./components/OrderTracker'));
 const QRScanner = lazy(() => import('./components/QRScanner'));
 const VendorPortal = lazy(() => import('./components/VendorPortal'));
 const LandingPage = lazy(() => import('./components/LandingPage'));
@@ -106,6 +107,25 @@ function resolveRoute(): ResolvedRoute {
   return { kind: 'landing' };
 }
 
+function getSavedActiveOrderForVendor(vendorId: string): string | null {
+  try {
+    const savedVendor = localStorage.getItem('pabee_last_vendor');
+    const savedOrderId = localStorage.getItem('activeOrderId');
+    const savedStatus = localStorage.getItem('activeOrderStatus');
+    if (
+      savedOrderId &&
+      savedVendor === vendorId &&
+      savedStatus !== 'cancelled' &&
+      savedStatus !== 'rejected'
+    ) {
+      return savedOrderId;
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return null;
+}
+
 function CustomerFlow({
   initialSubView,
   initialVendorId,
@@ -115,16 +135,37 @@ function CustomerFlow({
   initialVendorId: string;
   initialTableId: string;
 }) {
-  const [currentView, setCurrentView] = useState<'scanner' | 'menu' | 'checkout'>(
-    initialSubView
-  );
   const [vendorId, setVendorId] = useState(initialVendorId);
   const [tableId, setTableId] = useState(initialTableId);
+  const [trackedOrderId, setTrackedOrderId] = useState<string | null>(() =>
+    initialSubView === 'menu' ? getSavedActiveOrderForVendor(initialVendorId) : null
+  );
+  const [trackedVendorName, setTrackedVendorName] = useState<string>(
+    () => localStorage.getItem('activeOrderVendorName') || 'OrderUstaad'
+  );
+  const [currentView, setCurrentView] = useState<'scanner' | 'menu' | 'checkout' | 'tracker'>(
+    () => {
+      if (initialSubView === 'menu' && getSavedActiveOrderForVendor(initialVendorId)) {
+        return 'tracker';
+      }
+      return initialSubView;
+    }
+  );
 
   const handleScanSuccess = (scannedVendor: string, scannedTable: string) => {
     setVendorId(scannedVendor);
     setTableId(scannedTable);
     setCurrentView('menu');
+  };
+
+  const openOrderTracker = (orderId: string, vendorName?: string) => {
+    setTrackedOrderId(orderId);
+    if (vendorName) {
+      setTrackedVendorName(vendorName);
+      localStorage.setItem('activeOrderVendorName', vendorName);
+    }
+    setCurrentView('tracker');
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   };
 
   const fallbackLoader = (
@@ -141,6 +182,7 @@ function CustomerFlow({
           <CustomerMenu
             vendorId={vendorId}
             onGoToCheckout={() => setCurrentView('checkout')}
+            onOpenTracker={openOrderTracker}
           />
         )}
 
@@ -154,6 +196,15 @@ function CustomerFlow({
               vendorId={vendorId}
               tableId={tableId}
               onBack={() => setCurrentView('menu')}
+              onOrderPlaced={openOrderTracker}
+            />
+          )}
+
+          {currentView === 'tracker' && trackedOrderId && (
+            <OrderTracker
+              orderId={trackedOrderId}
+              vendorNameFallback={trackedVendorName}
+              onBackToMenu={() => setCurrentView('menu')}
             />
           )}
         </Suspense>

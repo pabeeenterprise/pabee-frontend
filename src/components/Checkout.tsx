@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { useCart } from '../context/CartContext';
 import { unlockAudio } from '../utils/soundAlerts';
-import { isWebPushSupported, subscribeForOrderPush } from '../utils/webPush';
 
 declare global {
   interface Window {
@@ -64,13 +63,16 @@ export default function Checkout({
   vendorId,
   tableId,
   onBack,
+  onOrderPlaced,
 }: {
   vendorId: string;
   tableId: string;
   onBack: () => void;
+  onOrderPlaced?: (orderId: string, vendorName?: string) => void;
 }) {
   const { cart, updateQty, addToCart, clearCart } = useCart();
   const [menu, setMenu] = useState<MenuItem[]>([]);
+  const [vendorName, setVendorName] = useState('OrderUstaad');
 
   // Auto-fill from previous visit on this phone
   const [customerName, setCustomerName] = useState(
@@ -81,31 +83,6 @@ export default function Checkout({
   );
   const [cookNote, setCookNote] = useState('');
   const [packIt, setPackIt] = useState(false);
-  const pushSupported = useMemo(() => isWebPushSupported(), []);
-const [pushSub, setPushSub] = useState<PushSubscriptionJSON | null>(null);
-const [pushBusy, setPushBusy] = useState(false);
-
-const handleTogglePushAlert = async () => {
-  if (pushBusy) return;
-  if (pushSub) {
-    setPushSub(null);
-    return;
-  }
-  setPushBusy(true);
-  try {
-    const sub = await subscribeForOrderPush();
-    if (sub) {
-      setPushSub(sub);
-      toast.success('Order-ready alert enabled on this phone');
-    } else {
-      toast.error('Notifications blocked — allow them in browser settings to get alerts');
-    }
-  } catch {
-    toast.error('Could not enable alerts on this browser');
-  } finally {
-    setPushBusy(false);
-  }
-};
 
   // Promo Engine States
   const [promoCode, setPromoCode] = useState('');
@@ -124,17 +101,18 @@ const handleTogglePushAlert = async () => {
 
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
 
-  // 1. Parallel Bootstrap: Menu, Promos & Public Payment Config
+  // 1. Parallel Bootstrap: Menu, Promos, Public Payment Config & Outlet Name
   useEffect(() => {
     if (!vendorId) return;
     const controller = new AbortController();
 
     const loadCheckoutData = async () => {
       try {
-        const [menuRes, promoRes, payRes] = await Promise.all([
+        const [menuRes, promoRes, payRes, profileRes] = await Promise.all([
           fetch(`${API_URL}/api/vendors/${vendorId}/menu`, { signal: controller.signal }),
           fetch(`${API_URL}/api/vendors/${vendorId}/promos`, { signal: controller.signal }),
           fetch(`${API_URL}/api/vendors/${vendorId}/payment/public`, { signal: controller.signal }),
+          fetch(`${API_URL}/api/vendors/${vendorId}/profile`, { signal: controller.signal }),
         ]);
 
         if (controller.signal.aborted) return;
@@ -165,6 +143,11 @@ const handleTogglePushAlert = async () => {
           } else if (data.paymentType === 'UPI') {
             setPaymentMode('UPI');
           }
+        }
+
+        if (profileRes.ok) {
+          const data = await profileRes.json();
+          if (data?.name) setVendorName(data.name);
         }
       } catch (err) {
         if ((err as Error)?.name !== 'AbortError') {
@@ -321,8 +304,7 @@ const handleTogglePushAlert = async () => {
         packIt,
         promoCode: appliedPromoCode || undefined,
         items: buildOrderItemsPayload(),
-      ...(pushSub ? { pushSubscription: pushSub } : {}),
-      ...(razorpayProof || {}),
+        ...(razorpayProof || {}),
       };
 
       const res = await fetch(`${API_URL}/api/orders`, {
@@ -365,12 +347,8 @@ const handleTogglePushAlert = async () => {
       );
 
       localStorage.setItem('activeOrderId', data.id);
-      localStorage.setItem('activeOrderToken', data.tokenNumber);
+      localStorage.setItem('activeOrderToken', String(data.tokenNumber));
       localStorage.setItem('activeOrderStatus', 'pending');
-
-      if (pushSub) {
-        localStorage.setItem(`pabee_push_${data.id}`, '1');
-      }
 
       clearCart();
       toast.success(
@@ -378,7 +356,12 @@ const handleTogglePushAlert = async () => {
           ? `Payment verified! Order #${data.tokenNumber} sent to kitchen`
           : `Order #${data.tokenNumber} placed successfully!`
       );
-      onBack();
+
+      if (onOrderPlaced) {
+        onOrderPlaced(data.id, vendorName);
+      } else {
+        onBack();
+      }
       return true;
     } catch (err: any) {
       toast.error(err.message || 'Network error while placing order');
@@ -795,29 +778,6 @@ const handleTogglePushAlert = async () => {
             </span>
             <span>Pack it to take away (+₹{PACKING_FEE_INR} packing)</span>
           </button>
-          {pushSupported && (
-         <button
-           type="button"
-           onClick={handleTogglePushAlert}
-           disabled={pushBusy}
-           className="flex items-center gap-3 w-full text-left text-[15px] font-semibold pt-2 border-t border-[#E7DED0] dark:border-[#3A352E] disabled:opacity-60"
-         >
-           <span
-             className={`w-[22px] h-[22px] rounded-md border-2 border-[#7A7266] flex items-center justify-center font-bold text-xs shrink-0 ${
-               pushSub
-                 ? 'bg-[#1C1A17] dark:bg-[#F5F0E8] border-transparent text-[#FFFBF5] dark:text-[#121110]'
-                 : 'text-transparent'
-             }`}
-           >
-             ✓
-           </span>
-           <span>
-             {pushBusy
-               ? 'Enabling order-ready alert…'
-               : 'Notify me on this phone when order is ready'}
-           </span>
-         </button>
-       )}
         </form>
 
         {/* Prototype Payment Method Radios (`pc`) */}

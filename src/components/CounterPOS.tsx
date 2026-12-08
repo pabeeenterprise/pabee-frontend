@@ -24,6 +24,7 @@ interface CartItem {
   name: string;
   price: number;
   qty: number;
+  veg?: boolean;
 }
 
 interface RecentOrder {
@@ -172,7 +173,7 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
       if (existing) {
         return prev.map((c) => (c.id === item.id ? { ...c, qty: c.qty + 1 } : c));
       }
-      return [...prev, { id: item.id, name: item.name, price: item.price, qty: 1 }];
+      return [...prev, { id: item.id, name: item.name, price: item.price, qty: 1, veg: item.veg }];
     });
     setSearchCode('');
     if (searchInputRef.current) searchInputRef.current.focus();
@@ -249,7 +250,7 @@ export default function CounterPOS({ vendorId }: { vendorId: string }) {
         packingFee,
         createdAt: new Date(),
         storeNameFallback: shopName,
-        items: cart.map((c) => ({ name: c.name, qty: c.qty, price: c.price })),
+        items: cart.map((c) => ({ name: c.name, qty: c.qty, price: c.price, veg: c.veg })),
       };
       setLastOrder(printableOrder);
 

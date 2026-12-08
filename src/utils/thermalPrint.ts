@@ -1,3 +1,13 @@
+import {
+  amountInIndianWords,
+  buildBillHtmlDocument,
+  computeBillFigures,
+  type BillTaxMode,
+  type BillTheme,
+} from './billRenderer';
+
+export type { BillTaxMode, BillTheme };
+
 export type PrintDriverMode = 'browser' | 'rawbt';
 export type PaperWidth = '58mm' | '80mm';
 export type SlipType = 'kot' | 'bill';
@@ -14,12 +24,24 @@ export interface PrinterSettings {
   showBrandFooter: boolean;
   autoPrintKot: boolean;
   autoPrintBill: boolean;
+  billTheme: BillTheme;
+  tagline: string;
+  taxMode: BillTaxMode;
+  billPrefix: string;
+  cashierName: string;
+  sacStateLine: string;
+  showSawtooth: boolean;
+  showTokenBox: boolean;
+  showVegMarks: boolean;
+  showAmountInWords: boolean;
 }
 
 export interface PrintableOrderItem {
   name: string;
   qty: number;
   price: number;
+  veg?: boolean;
+  note?: string;
 }
 
 export interface PrintableOrder {
@@ -35,6 +57,9 @@ export interface PrintableOrder {
   storeNameFallback?: string;
   discountAmount?: number;
   packingFee?: number;
+  billNo?: string;
+  cashierName?: string;
+  paymentRef?: string;
 }
 
 export interface PrintResult {
@@ -57,6 +82,16 @@ export const DEFAULT_PRINTER_SETTINGS: PrinterSettings = {
   showBrandFooter: true,
   autoPrintKot: false,
   autoPrintBill: false,
+  billTheme: 'poster',
+  tagline: '',
+  taxMode: 'none',
+  billPrefix: '',
+  cashierName: '',
+  sacStateLine: '',
+  showSawtooth: true,
+  showTokenBox: true,
+  showVegMarks: true,
+  showAmountInWords: true,
 };
 
 export function isAndroidDevice(): boolean {
@@ -69,11 +104,41 @@ export function getPrinterSettings(): PrinterSettings {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return { ...DEFAULT_PRINTER_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<PrinterSettings>;
+    const billTheme: BillTheme =
+      parsed.billTheme === 'boxed' || parsed.billTheme === 'compact' || parsed.billTheme === 'poster'
+        ? parsed.billTheme
+        : DEFAULT_PRINTER_SETTINGS.billTheme;
+    const taxMode: BillTaxMode =
+      parsed.taxMode === 'gst_5_excl' || parsed.taxMode === 'gst_5_incl' || parsed.taxMode === 'none'
+        ? parsed.taxMode
+        : DEFAULT_PRINTER_SETTINGS.taxMode;
     return {
       ...DEFAULT_PRINTER_SETTINGS,
       ...parsed,
       driver: parsed.driver === 'rawbt' ? 'rawbt' : 'browser',
       paperWidth: parsed.paperWidth === '80mm' ? '80mm' : '58mm',
+      billTheme,
+      tagline: typeof parsed.tagline === 'string' ? parsed.tagline : '',
+      taxMode,
+      billPrefix: typeof parsed.billPrefix === 'string' ? parsed.billPrefix : '',
+      cashierName: typeof parsed.cashierName === 'string' ? parsed.cashierName : '',
+      sacStateLine: typeof parsed.sacStateLine === 'string' ? parsed.sacStateLine : '',
+      showSawtooth:
+        typeof parsed.showSawtooth === 'boolean'
+          ? parsed.showSawtooth
+          : DEFAULT_PRINTER_SETTINGS.showSawtooth,
+      showTokenBox:
+        typeof parsed.showTokenBox === 'boolean'
+          ? parsed.showTokenBox
+          : DEFAULT_PRINTER_SETTINGS.showTokenBox,
+      showVegMarks:
+        typeof parsed.showVegMarks === 'boolean'
+          ? parsed.showVegMarks
+          : DEFAULT_PRINTER_SETTINGS.showVegMarks,
+      showAmountInWords:
+        typeof parsed.showAmountInWords === 'boolean'
+          ? parsed.showAmountInWords
+          : DEFAULT_PRINTER_SETTINGS.showAmountInWords,
     };
   } catch {
     return { ...DEFAULT_PRINTER_SETTINGS };
@@ -118,11 +183,11 @@ function formatIstDateTime(input?: string | Date): string {
 
 function escapeHtml(val: string): string {
   return val
-    .replace(/&/g, '&')
-    .replace(/</g, '<')
-    .replace(/>/g, '>')
-    .replace(/"/g, '"')
-    .replace(/'/g, "'");
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 function toAscii(val: string): string {
@@ -135,36 +200,6 @@ function toAscii(val: string): string {
     .trim();
 }
 
-function computeBillBreakdown(order: PrintableOrder) {
-  const itemsSubtotal = order.items.reduce(
-    (sum, item) => sum + Number(item.price || 0) * Number(item.qty || 0),
-    0
-  );
-  const finalTotal = Number(order.total ?? itemsSubtotal);
-
-  const hasExplicit =
-    typeof order.discountAmount === 'number' || typeof order.packingFee === 'number';
-
-  if (hasExplicit) {
-    return {
-      itemsSubtotal,
-      packingFee: Math.max(0, Number(order.packingFee || 0)),
-      discountAmount: Math.max(0, Number(order.discountAmount || 0)),
-      otherAdjustment: 0,
-      finalTotal,
-    };
-  }
-
-  const delta = Math.round(finalTotal - itemsSubtotal);
-  return {
-    itemsSubtotal,
-    packingFee: delta > 0 ? delta : 0,
-    discountAmount: delta < 0 ? Math.abs(delta) : 0,
-    otherAdjustment: 0,
-    finalTotal,
-  };
-}
-
 function formatPaymentLabel(mode?: string | null): string {
   const m = String(mode || 'CASH').trim().toUpperCase();
   if (m === 'RAZORPAY' || m === 'ONLINE') return 'UPI / ONLINE (PAID)';
@@ -175,27 +210,18 @@ function formatPaymentLabel(mode?: string | null): string {
 
 // --- 1. BROWSER / WINDOWS USB / PDF HIDDEN IFRAME ENGINE ---
 
-const THERMAL_BRAND_SVG = `
-<svg width="20" height="23" viewBox="0 0 100 116" xmlns="http://www.w3.org/2000/svg" style="vertical-align:middle;margin-right:5px;">
-  <path d="M12 8H88V108L78.5 98.5L69 108L59.5 98.5L50 108L40.5 98.5L31 108L21.5 98.5L12 108Z" fill="none" stroke="#000" stroke-width="7"/>
-  <line x1="34" y1="30" x2="66" y2="30" stroke="#000" stroke-width="9" stroke-linecap="round"/>
-  <path d="M31 46V63C31 73.5 39.5 82 50 82C60.5 82 69 73.5 69 63V46" fill="none" stroke="#000" stroke-width="10" stroke-linecap="round"/>
-</svg>
-`;
-
 function buildThermalHtml(
   order: PrintableOrder,
   type: SlipType,
   settings: PrinterSettings
 ): string {
+  if (type === 'bill') return buildBillHtmlDocument(order, settings);
+
   const is58 = settings.paperWidth === '58mm';
   const pageWidth = is58 ? '58mm' : '80mm';
   const contentWidth = is58 ? '50mm' : '72mm';
   const baseFont = is58 ? '11px' : '12.5px';
 
-  const storeTitle = escapeHtml(
-    settings.storeName.trim() || order.storeNameFallback?.trim() || 'OrderUstaad'
-  );
   const { customerName, cookNote } = parseCustomerAndNote(order.customerName);
   const tokenStr = escapeHtml(String(order.token));
   const tableStr = escapeHtml(String(order.tableId || 'Counter'));
@@ -235,78 +261,6 @@ function buildThermalHtml(
       }
       <div class="dash"></div>
       <div class="center small">Total items: ${order.items.reduce((s, i) => s + Number(i.qty || 0), 0)}</div>
-    `;
-  } else {
-    const { itemsSubtotal, packingFee, discountAmount, finalTotal } =
-      computeBillBreakdown(order);
-    const hasAdjustments = packingFee > 0 || discountAmount > 0;
-
-    const rows = order.items
-      .map((item) => {
-        const lineAmt = Math.round(Number(item.price || 0) * Number(item.qty || 0));
-        return `
-        <tr>
-          <td class="col-item">${escapeHtml(item.name)}</td>
-          <td class="col-qty">${Number(item.qty)}</td>
-          <td class="col-amt">₹${lineAmt}</td>
-        </tr>`;
-      })
-      .join('');
-
-    bodyHtml = `
-      <div class="center store-title">${storeTitle}</div>
-      ${settings.storeAddress.trim() ? `<div class="center small">${escapeHtml(settings.storeAddress.trim())}</div>` : ''}
-      ${settings.storePhone.trim() ? `<div class="center small">Ph: ${escapeHtml(settings.storePhone.trim())}</div>` : ''}
-      ${settings.gstin.trim() ? `<div class="center small">GSTIN: ${escapeHtml(settings.gstin.trim().toUpperCase())}</div>` : ''}
-      ${settings.fssai.trim() ? `<div class="center small">FSSAI: ${escapeHtml(settings.fssai.trim())}</div>` : ''}
-      <div class="dash"></div>
-      <div class="row-between bold">
-        <span>Token #${tokenStr}</span>
-        <span>${tableStr}</span>
-      </div>
-      <div class="row-between small">
-        <span>${escapeHtml(customerName)}</span>
-        <span>${timeStr}</span>
-      </div>
-      <div class="dash"></div>
-      <table class="bill-table">
-        <thead>
-          <tr>
-            <th class="col-item">Item</th>
-            <th class="col-qty">Qty</th>
-            <th class="col-amt">Amt</th>
-          </tr>
-        </thead>
-        <tbody>${rows}</tbody>
-      </table>
-      <div class="dash"></div>
-      ${
-        hasAdjustments
-          ? `<div class="row-between"><span>Subtotal</span><span>₹${Math.round(itemsSubtotal)}</span></div>`
-          : ''
-      }
-      ${
-        packingFee > 0
-          ? `<div class="row-between"><span>Packing / Charges</span><span>+₹${Math.round(packingFee)}</span></div>`
-          : ''
-      }
-      ${
-        discountAmount > 0
-          ? `<div class="row-between"><span>Discount</span><span>-₹${Math.round(discountAmount)}</span></div>`
-          : ''
-      }
-      <div class="row-between total-row">
-        <span>TOTAL</span>
-        <span>₹${Math.round(finalTotal)}</span>
-      </div>
-      <div class="center bold pay-pill">Payment: ${escapeHtml(formatPaymentLabel(order.paymentMode))}</div>
-      <div class="dash"></div>
-      ${settings.footerText.trim() ? `<div class="center small">${escapeHtml(settings.footerText.trim())}</div>` : ''}
-      ${
-        settings.showBrandFooter
-          ? `<div class="center brand-foot">${THERMAL_BRAND_SVG}<span>Powered by OrderUstaad</span></div>`
-          : ''
-      }
     `;
   }
 
@@ -543,9 +497,9 @@ function buildEscPosBase64(
       .line(`Total items: ${totalQty}`)
       .feedAndCut(4);
   } else {
-    const { itemsSubtotal, packingFee, discountAmount, finalTotal } =
-      computeBillBreakdown(order);
-    const hasAdjustments = packingFee > 0 || discountAmount > 0;
+    const figures = computeBillFigures(order, settings.taxMode);
+    const showAdjustments =
+      figures.packingFee > 0 || figures.discountAmount > 0 || figures.taxEnabled;
 
     b.align('center')
       .bold(true)
@@ -553,6 +507,10 @@ function buildEscPosBase64(
       .wrapped(storeTitle, cols)
       .size('normal')
       .bold(false);
+
+    if (settings.billTheme !== 'compact' && settings.tagline.trim()) {
+      b.invert(true).bold(true).line(settings.tagline.trim()).invert(false).bold(false);
+    }
 
     if (settings.storeAddress.trim()) b.wrapped(settings.storeAddress, cols);
     if (settings.storePhone.trim()) b.line(`Ph: ${settings.storePhone}`);
@@ -585,24 +543,40 @@ function buildEscPosBase64(
     }
 
     b.divider(cols);
-    if (hasAdjustments) {
-      b.pair('Subtotal', `Rs.${Math.round(itemsSubtotal)}`, cols);
+    if (showAdjustments) {
+      b.pair('Subtotal', `Rs.${Math.round(figures.itemsSubtotal)}`, cols);
     }
-    if (packingFee > 0) {
-      b.pair('Packing/Charges', `+Rs.${Math.round(packingFee)}`, cols);
+    if (figures.packingFee > 0) {
+      b.pair('Packing/Charges', `+Rs.${Math.round(figures.packingFee)}`, cols);
     }
-    if (discountAmount > 0) {
-      b.pair('Discount', `-Rs.${Math.round(discountAmount)}`, cols);
+    if (figures.discountAmount > 0) {
+      b.pair('Discount', `-Rs.${Math.round(figures.discountAmount)}`, cols);
+    }
+    if (figures.taxEnabled) {
+      const roundOff = Math.round(figures.roundOff * 100) / 100;
+      const roundSign = roundOff < 0 ? '-' : roundOff > 0 ? '+' : '';
+      b.pair('Taxable value', `Rs.${figures.taxableValue.toFixed(2)}`, cols);
+      b.pair('CGST 2.5%', `Rs.${figures.cgst.toFixed(2)}`, cols);
+      b.pair('SGST 2.5%', `Rs.${figures.sgst.toFixed(2)}`, cols);
+      b.pair('Round off', `${roundSign}Rs.${Math.abs(roundOff).toFixed(2)}`, cols);
     }
 
+    const totalAmt = Math.round(figures.grandTotal);
     b.bold(true)
       .size('tall')
-      .pair('TOTAL', `Rs.${Math.round(finalTotal)}`, cols)
+      .pair('TOTAL', `Rs.${totalAmt}`, cols)
       .size('normal')
       .align('center')
       .line(`Payment: ${formatPaymentLabel(order.paymentMode)}`)
-      .bold(false)
-      .divider(cols);
+      .bold(false);
+
+    if (order.paymentRef?.trim()) b.line(`Ref: ${order.paymentRef.trim()}`);
+    if (settings.showAmountInWords && settings.billTheme !== 'compact') {
+      b.wrapped(amountInIndianWords(totalAmt), cols);
+    }
+    if (settings.sacStateLine.trim()) b.wrapped(settings.sacStateLine, cols);
+
+    b.divider(cols);
 
     if (settings.footerText.trim()) b.wrapped(settings.footerText, cols);
     if (settings.showBrandFooter) b.line('Powered by OrderUstaad');
@@ -610,6 +584,14 @@ function buildEscPosBase64(
   }
 
   return b.toBase64();
+}
+
+export function buildSlipPreviewHtml(
+  order: PrintableOrder,
+  type: SlipType,
+  settings: PrinterSettings
+): string {
+  return buildThermalHtml(order, type, settings);
 }
 
 export function printOrderSlip(
@@ -652,9 +634,10 @@ export function getSampleTestOrder(storeNameFallback?: string): PrintableOrder {
     packingFee: 10,
     createdAt: new Date(),
     storeNameFallback,
+    paymentRef: 'UPI884211',
     items: [
-      { name: 'Cold Coffee', qty: 2, price: 80 },
-      { name: 'Peri Peri Fries', qty: 1, price: 80 },
+      { name: 'Cold Coffee', qty: 2, price: 80, veg: true, note: 'Oat milk, less ice' },
+      { name: 'Peri Peri Fries', qty: 1, price: 80, veg: false },
     ],
   };
 }

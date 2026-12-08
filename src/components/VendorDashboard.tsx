@@ -482,7 +482,9 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
 
          {/* TAB 5: MORE OPTIONS */}
          {activeTab === 'more' && (
-            <div className="max-w-xl mx-auto p-4 space-y-4 font-sans text-[#F5F0E8]">
+            <div
+              className={`${moreSubTab === 'printer' ? 'max-w-5xl' : 'max-w-xl'} mx-auto p-4 space-y-4 font-sans text-[#F5F0E8]`}
+            >
               {moreSubTab ? (
                 <div>
                   <div className="flex items-center gap-2 pb-3 mb-4 border-b border-[#3A352E]">

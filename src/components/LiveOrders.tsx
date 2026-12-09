@@ -3,6 +3,7 @@ import { useAuth } from "@clerk/react";
 import toast from 'react-hot-toast';
 import { playPickupReadyNotification } from '../utils/soundAlerts';
 import { printOrderSlip, type SlipType } from '../utils/thermalPrint';
+import CompletedHistoryCheckin from './CompletedHistoryCheckin';
 
 export interface OrderItem {
   id?: string;
@@ -29,6 +30,7 @@ interface LiveOrdersProps {
   orders: Order[];
   loading: boolean;
   onRefresh: () => void | Promise<void>;
+  onOpenCheckinSettings?: () => void;
 }
 
 export default function LiveOrders({
@@ -36,10 +38,11 @@ export default function LiveOrders({
   orders,
   loading,
   onRefresh,
+  onOpenCheckinSettings,
 }: LiveOrdersProps) {
   const [historyOrders, setHistoryOrders] = useState<Order[]>([]);
   const [queueTab, setQueueTab] = useState<'active' | 'history'>('active');
-
+  const [historyCount, setHistoryCount] = useState(0);
   const [storeName, setStoreName] = useState('');
 
   const { getToken } = useAuth();
@@ -201,7 +204,7 @@ export default function LiveOrders({
               : 'bg-[#1C1A18] text-[#9A9184] hover:text-[#F5F0E8]'
           }`}
         >
-          Completed History ({historyOrders.length})
+          Completed History ({historyCount ||historyOrders.length})
         </button>
       </div>
 
@@ -334,44 +337,13 @@ export default function LiveOrders({
             </div>
           )
         ) : (
-          <div className="space-y-2 max-w-4xl mx-auto">
-            {historyOrders.length === 0 ? (
-              <div className="p-8 text-center text-[#9A9184] text-sm">
-                No completed orders yet today.
-              </div>
-            ) : (
-              historyOrders.map((hist) => (
-                <div
-                  key={hist.id}
-                  className="p-3 rounded-xl bg-[#1C1A18] border border-[#3A352E] flex items-center justify-between"
-                >
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-black text-[#E5B35C]">#{hist.token}</span>
-                      <span className="text-sm font-semibold">{hist.customerName}</span>
-                      <span className="text-xs text-[#9A9184]">({hist.tableId || 'Counter'})</span>
-                    </div>
-                    <div className="text-xs text-[#9A9184] mt-0.5">
-                      {hist.items?.map((i) => `${i.qty}× ${i.name}`).join(', ')}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <div className="text-right">
-                      <div className="font-bold text-sm text-[#5CC97B]">₹{hist.total}</div>
-                      <div className="text-[10px] text-[#9A9184]">{hist.paymentMode}</div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handlePrint(hist, 'bill')}
-                      className="h-9 px-3 rounded-lg border border-[#3A352E] bg-[#26231F] text-[#E5B35C] hover:border-[#E5B35C] text-xs font-bold active:scale-95 transition-all"
-                    >
-                      🧾 Reprint
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
+          <CompletedHistoryCheckin
+            vendorId={vendorId}
+            storeName={storeName}
+            onReprint={(hist) => handlePrint(hist, 'bill')}
+            onOpenSettings={onOpenCheckinSettings}
+            onCountChange={setHistoryCount}
+          />
         )}
       </div>
     </div>

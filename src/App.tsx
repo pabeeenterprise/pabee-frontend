@@ -158,6 +158,30 @@ function CustomerFlow({
     setCurrentView('menu');
   };
 
+  const handleStartCheckinReorder = (payload: {
+    parentOrderId: string;
+    source: 'rem' | 'off';
+    offerItemId?: string | null;
+    offerItemName?: string;
+    offerPrice?: number;
+    regularPrice?: number;
+  }) => {
+    try {
+      sessionStorage.setItem(
+        'ou_checkin_reorder',
+        JSON.stringify({ vendorId, ...payload })
+      );
+    } catch {
+      // ignore storage errors
+    }
+    if (payload.source === 'off' && payload.offerItemId) {
+      setCurrentView('checkout');
+    } else {
+      setCurrentView('menu');
+    }
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  };
+
   const openOrderTracker = (orderId: string, vendorName?: string) => {
     setTrackedOrderId(orderId);
     if (vendorName) {
@@ -205,6 +229,7 @@ function CustomerFlow({
               orderId={trackedOrderId}
               vendorNameFallback={trackedVendorName}
               onBackToMenu={() => setCurrentView('menu')}
+              onStartCheckinReorder={handleStartCheckinReorder}
             />
           )}
         </Suspense>

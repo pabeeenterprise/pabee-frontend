@@ -97,6 +97,27 @@ export default function Checkout({
   const [vendorPayment, setVendorPayment] = useState<VendorPaymentConfig | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Check-in Reorder Context (Reminder or Offer)
+  const [checkinContext, setCheckinContext] = useState<{
+    vendorId: string;
+    parentOrderId: string;
+    source: 'rem' | 'off';
+    offerItemId?: string | null;
+    offerItemName?: string;
+    offerPrice?: number;
+    regularPrice?: number;
+  } | null>(() => {
+    try {
+      const raw = sessionStorage.getItem('ou_checkin_reorder');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed?.vendorId === vendorId ? parsed : null;
+    } catch {
+      return null;
+    }
+  });
+  const autoAddedOfferRef = useRef<string | null>(null);
+
   // Strictly required by default until a vendor explicitly turns it off
   const requirePhone = vendorPayment?.requireCustomerPhone ?? true;
 
@@ -166,6 +187,31 @@ export default function Checkout({
     return () => controller.abort();
   }, [vendorId, API_URL]);
 
+  // Auto-add the offered dish once when opening Checkout from a Table Check-in Offer
+  useEffect(() => {
+    if (
+      checkinContext?.source !== 'off' ||
+      !checkinContext.offerItemId ||
+      menu.length === 0
+    ) {
+      return;
+    }
+    const key = `${checkinContext.parentOrderId}:${checkinContext.offerItemId}`;
+    if (autoAddedOfferRef.current === key) return;
+    autoAddedOfferRef.current = key;
+
+    const alreadyInCart = cart.some((c) => c.id === checkinContext.offerItemId);
+    if (!alreadyInCart) {
+      const dish = menu.find(
+        (m) => m.id === checkinContext.offerItemId && m.available !== false
+      );
+      if (dish) {
+        addToCart(dish);
+        toast.success(`Added ${dish.name} at ₹${checkinContext.offerPrice}`);
+      }
+    }
+  }, [checkinContext, menu, cart, addToCart]);
+
   // Computations (Display only — backend recomputes authoritatively)
   const itemTotal = useMemo(
     () => cart.reduce((sum, item) => sum + item.price * item.qty, 0),
@@ -176,7 +222,22 @@ export default function Checkout({
     [cart]
   );
   const packingFee = packIt ? PACKING_FEE_INR : 0;
-  const finalTotal = Math.max(0, itemTotal - discountAmount + packingFee);
+
+  const checkinOfferDiscount = useMemo(() => {
+    if (
+      checkinContext?.source !== 'off' ||
+      !checkinContext.offerItemId ||
+      typeof checkinContext.offerPrice !== 'number'
+    ) {
+      return 0;
+    }
+    const offeredLine = cart.find((c) => c.id === checkinContext.offerItemId);
+    if (!offeredLine || checkinContext.offerPrice >= offeredLine.price) return 0;
+    return Math.round(offeredLine.price - checkinContext.offerPrice);
+  }, [checkinContext, cart]);
+
+  const totalDiscount = discountAmount + checkinOfferDiscount;
+  const finalTotal = Math.max(0, itemTotal - totalDiscount + packingFee);
 
   // Prevent stale promo discount if diner edits cart items after applying a code
   const prevItemTotalRef = useRef(itemTotal);
@@ -315,6 +376,12 @@ export default function Checkout({
         promoCode: appliedPromoCode || undefined,
         items: buildOrderItemsPayload(),
         ...(razorpayProof || {}),
+        ...(checkinContext
+          ? {
+              checkinParentOrderId: checkinContext.parentOrderId,
+              checkinSource: checkinContext.source,
+            }
+          : {}),
       };
 
       const res = await fetch(`${API_URL}/api/orders`, {
@@ -360,6 +427,9 @@ export default function Checkout({
       localStorage.setItem('activeOrderStatus', 'pending');
 
       clearCart();
+      sessionStorage.removeItem('ou_checkin_reorder');
+      setCheckinContext(null);
+
       toast.success(
         razorpayProof
           ? `Payment verified! Order #${data.tokenNumber} sent to kitchen`
@@ -419,6 +489,12 @@ export default function Checkout({
             items: buildOrderItemsPayload(),
             promoCode: appliedPromoCode || undefined,
             packIt,
+            ...(checkinContext
+              ? {
+                  checkinParentOrderId: checkinContext.parentOrderId,
+                  checkinSource: checkinContext.source,
+                }
+              : {}),
           }),
         });
         const orderData = await orderRes.json();
@@ -515,9 +591,9 @@ export default function Checkout({
                 <span>
                   {totalItemsCount === 1 ? '1 item' : `${totalItemsCount} items`} · ₹{finalTotal}
                 </span>
-                {discountAmount > 0 && (
+                {totalDiscount > 0 && (
                   <span className="text-xs font-semibold text-[#146C31] dark:text-[#5CC97B]">
-                    (−₹{discountAmount})
+                    (−₹{totalDiscount})
                   </span>
                 )}
               </div>
@@ -602,6 +678,13 @@ export default function Checkout({
                   <span>Item total</span>
                   <span>₹{itemTotal}</span>
                 </div>
+
+                {checkinOfferDiscount > 0 && (
+                  <div className="flex justify-between font-semibold text-[#146C31] dark:text-[#5CC97B] tabular-nums">
+                    <span>✓ Special table offer</span>
+                    <span>−₹{checkinOfferDiscount}</span>
+                  </div>
+                )}
 
                 {appliedPromoCode && (
                   <div className="flex justify-between font-semibold text-[#146C31] dark:text-[#5CC97B] tabular-nums">
@@ -893,7 +976,7 @@ export default function Checkout({
 
         {/* Sticky Bottom Action Bar (`bottom`) */}
         <div className="fixed left-0 right-0 bottom-0 bg-[#FFFBF5] dark:bg-[#121110] border-t border-[#E7DED0] dark:border-[#3A352E] px-4 pt-2.5 pb-5 z-30 max-w-xl mx-auto">
-          {discountAmount > 0 && (
+          {totalDiscount > 0 && (
             <div className="h-9 rounded-lg bg-[#E7F4EA] dark:bg-[#15291B] text-[#146C31] dark:text-[#5CC97B] font-semibold text-xs flex items-center justify-center gap-1.5 mb-2">
               <svg
                 width="16"
@@ -907,7 +990,7 @@ export default function Checkout({
               >
                 <path d="M5 12.5l4.5 4.5L19 7.5" />
               </svg>
-              <span>You save ₹{discountAmount} on this order</span>
+              <span>You save ₹{totalDiscount} on this order</span>
             </div>
           )}
 

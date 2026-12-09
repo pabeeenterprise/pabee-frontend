@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import { playCustomerReadyAlert, unlockAudio } from '../utils/soundAlerts';
@@ -12,21 +11,45 @@ interface TrackedItem {
   price: number;
 }
 
+interface CheckinPayload {
+  reminderMsg?: string;
+  offerTitle?: string;
+  offerBody?: string;
+  offerItemId?: string | null;
+  offerItemName?: string;
+  offerPrice?: number;
+  regularPrice?: number;
+  offerAvailable?: boolean;
+}
+
 interface OrderStatusPayload {
-    id: string;
-    token: number | string;
-    status?: string;
-    kitchenStatus?: string;
-    paymentMode?: string;
-    total?: number;
-    vendorName?: string;
-    customerLinks?: string[];
-    items?: TrackedItem[];
-    nowMakingToken?: number | string | null;
-    queueTokens?: Array<number | string>;
-    aheadCount?: number;
-    etaMinutes?: number;
-  }
+  id: string;
+  token: number | string;
+  status?: string;
+  kitchenStatus?: string;
+  paymentMode?: string;
+  total?: number;
+  vendorName?: string;
+  customerLinks?: string[];
+  items?: TrackedItem[];
+  nowMakingToken?: number | string | null;
+  queueTokens?: Array<number | string>;
+  aheadCount?: number;
+  etaMinutes?: number;
+  servedAt?: string | null;
+  reminderSentAt?: string | null;
+  offerSentAt?: string | null;
+  checkinPayload?: CheckinPayload | null;
+}
+
+export interface CheckinReorderPayload {
+  parentOrderId: string;
+  source: 'rem' | 'off';
+  offerItemId?: string | null;
+  offerItemName?: string;
+  offerPrice?: number;
+  regularPrice?: number;
+}
 
 type AlertCardState = 'off' | 'on' | 'blocked' | 'unsupported';
 
@@ -34,12 +57,14 @@ interface OrderTrackerProps {
   orderId: string;
   vendorNameFallback?: string;
   onBackToMenu: () => void;
+  onStartCheckinReorder?: (payload: CheckinReorderPayload) => void;
 }
 
 export default function OrderTracker({
   orderId,
   vendorNameFallback = 'OrderUstaad',
   onBackToMenu,
+  onStartCheckinReorder,
 }: OrderTrackerProps) {
   const API_URL =
     import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
@@ -337,7 +362,8 @@ export default function OrderTracker({
             {/* Token Queue Chips */}
             <div className="flex items-center justify-center gap-2 mt-4 flex-wrap">
               {queueTokens.map((tok, idx) => {
-                const isMine = String(tok) === String(data.token) && idx === queueTokens.length - 1;
+                const isMine =
+                  String(tok) === String(data.token) && idx === queueTokens.length - 1;
                 return (
                   <span
                     key={`${tok}-${idx}`}
@@ -398,9 +424,7 @@ export default function OrderTracker({
         {!isCancelled && (
           <section className="border-t border-[#E5E7EB] pt-5 pb-4">
             <div className="relative flex items-start justify-between px-4">
-              {/* Background Line */}
               <div className="absolute left-12 right-12 top-5 h-[2px] bg-[#E5E7EB]" />
-              {/* Filled Progress Line */}
               <div
                 className="absolute left-12 top-5 h-[2px] bg-[#108A48] transition-all duration-500"
                 style={{
@@ -691,75 +715,141 @@ export default function OrderTracker({
           </section>
         )}
 
-{isReady && parsedLinks.length > 0 && (
-  <section className="mb-4 space-y-2.5">
-    <h3 className="text-[15px] font-bold text-[#111827] px-0.5">
-      Liked it? Stay in touch
-    </h3>
+        {/* Live Table Check-in Offer & Reminder Cards */}
+        {isReady && data.checkinPayload && (
+          <section className="mb-4 space-y-2.5">
+            {data.checkinPayload.offerTitle &&
+              data.checkinPayload.offerAvailable !== false && (
+                <div className="rounded-2xl bg-[#17181A] text-white p-4 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-[#E5B35C]">
+                      Special offer for Token #{data.token}
+                    </div>
+                    <div className="text-base font-extrabold leading-snug mt-0.5">
+                      {data.checkinPayload.offerItemName}
+                    </div>
+                    <p className="text-xs text-neutral-300 mt-0.5">
+                      {data.checkinPayload.offerBody}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onStartCheckinReorder) {
+                        onStartCheckinReorder({
+                          parentOrderId: orderId,
+                          source: 'off',
+                          offerItemId: data.checkinPayload?.offerItemId,
+                          offerItemName: data.checkinPayload?.offerItemName,
+                          offerPrice: data.checkinPayload?.offerPrice,
+                          regularPrice: data.checkinPayload?.regularPrice,
+                        });
+                      } else {
+                        onBackToMenu();
+                      }
+                    }}
+                    className="shrink-0 px-3.5 py-2 rounded-xl bg-[#E5B35C] text-[#1A1206] text-sm font-extrabold active:scale-95 transition-transform"
+                  >
+                    ₹{data.checkinPayload.offerPrice}
+                  </button>
+                </div>
+              )}
 
-    <div className="space-y-2.5">
-      {parsedLinks.map((link, idx) => (
-        <a
-          key={`${link.url}-${idx}`}
-          href={link.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="w-full rounded-2xl border border-[#E5E7EB] bg-white px-3.5 py-3 flex items-center gap-3.5 hover:bg-[#F9FAFB] active:scale-[0.99] transition-all"
+            {data.checkinPayload.reminderMsg && (
+              <div className="rounded-2xl border border-[#E5E7EB] bg-[#F9FAFB] p-4">
+                <div className="text-xs font-medium text-[#6B7280]">
+                  Message from {data.vendorName || vendorNameFallback}
+                </div>
+                <p className="text-base font-extrabold text-[#111827] mt-1">
+                  {data.checkinPayload.reminderMsg}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (onStartCheckinReorder) {
+                      onStartCheckinReorder({ parentOrderId: orderId, source: 'rem' });
+                    } else {
+                      onBackToMenu();
+                    }
+                  }}
+                  className="mt-3 w-full h-10 rounded-xl bg-[#111827] text-white text-xs font-bold active:scale-[0.98] transition-transform"
+                >
+                  Order more to Token #{data.token}
+                </button>
+              </div>
+            )}
+          </section>
+        )}
+
+        {isReady && parsedLinks.length > 0 && (
+          <section className="mb-4 space-y-2.5">
+            <h3 className="text-[15px] font-bold text-[#111827] px-0.5">
+              Liked it? Stay in touch
+            </h3>
+
+            <div className="space-y-2.5">
+              {parsedLinks.map((link, idx) => (
+                <a
+                  key={`${link.url}-${idx}`}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full rounded-2xl border border-[#E5E7EB] bg-white px-3.5 py-3 flex items-center gap-3.5 hover:bg-[#F9FAFB] active:scale-[0.99] transition-all"
+                >
+                  <LinkPlatformIcon
+                    platform={link.platform}
+                    bgColor={link.bgColor}
+                    textColor={link.textColor}
+                    borderColor={link.borderColor}
+                    size={42}
+                  />
+
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-bold text-[#111827] truncate">
+                      {link.title}
+                    </div>
+                    <div className="text-xs text-[#6B7280] truncate mt-0.5">
+                      {link.subtitle}
+                    </div>
+                  </div>
+
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="#9CA3AF"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="shrink-0"
+                    aria-hidden="true"
+                  >
+                    <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                    <polyline points="15 3 21 3 21 9" />
+                    <line x1="10" y1="14" x2="21" y2="3" />
+                  </svg>
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Bottom Action */}
+        <button
+          type="button"
+          onClick={onBackToMenu}
+          className="w-full h-12 rounded-xl border border-[#E5E7EB] bg-white text-sm font-bold text-[#111827] flex items-center justify-center gap-1.5 hover:bg-[#F9FAFB] active:scale-[0.99] transition-all"
         >
-          <LinkPlatformIcon
-            platform={link.platform}
-            bgColor={link.bgColor}
-            textColor={link.textColor}
-            borderColor={link.borderColor}
-            size={42}
-          />
-
-          <div className="flex-1 min-w-0">
-            <div className="text-sm font-bold text-[#111827] truncate">
-              {link.title}
-            </div>
-            <div className="text-xs text-[#6B7280] truncate mt-0.5">
-              {link.subtitle}
-            </div>
-          </div>
-
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#9CA3AF"
-            strokeWidth="2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            className="shrink-0"
-            aria-hidden="true"
-          >
-            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-            <polyline points="15 3 21 3 21 9" />
-            <line x1="10" y1="14" x2="21" y2="3" />
-          </svg>
-        </a>
-      ))}
-    </div>
-  </section>
-)}
-
-{/* Bottom Action */}
-<button
-  type="button"
-  onClick={onBackToMenu}
-  className="w-full h-12 rounded-xl border border-[#E5E7EB] bg-white text-sm font-bold text-[#111827] flex items-center justify-center gap-1.5 hover:bg-[#F9FAFB] active:scale-[0.99] transition-all"
->
-  {isReady ? (
-    <span>See the full menu</span>
-  ) : (
-    <>
-      <span>+</span>
-      <span>Order something more</span>
-    </>
-  )}
-</button>
+          {isReady ? (
+            <span>See the full menu</span>
+          ) : (
+            <>
+              <span>+</span>
+              <span>Order something more</span>
+            </>
+          )}
+        </button>
       </div>
     </div>
   );

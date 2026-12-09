@@ -12,6 +12,7 @@ import MenuEditor from './MenuEditor';
 import CounterPOS from './CounterPOS';
 import SoundSettings from './SoundSettings';
 import PrinterSettings from './PrinterSettings';
+import TableCheckinSettings from './TableCheckinSettings';
 
 import {
   getPrinterSettings,
@@ -459,6 +460,10 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
               orders={liveOrders}
               loading={liveOrdersLoading}
               onRefresh={fetchActiveQueue}
+              onOpenCheckinSettings={() => {
+                setActiveTab('more');
+                setMoreSubTab('table-checkin');
+              }}
             />
           </div>
 
@@ -511,6 +516,7 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
                     {moreSubTab === 'payment-settings' && <PaymentSettings vendorId={realVendorId} />}
                     {moreSubTab === 'qr-code' && <MyQRCode vendorId={realVendorId} />}
                     {moreSubTab === 'settings' && <Settings vendorId={realVendorId} />}
+                    {moreSubTab === 'table-checkin' && (<TableCheckinSettings vendorId={realVendorId}/>)}
                   </Suspense>
 
                   {moreSubTab === 'sounds' && (
@@ -584,6 +590,12 @@ export default function VendorDashboard({ vendorId: defaultVendorId }: { vendorI
                           printerSettings.driver === 'rawbt' ? 'RawBT Bluetooth' : 'Browser / USB'
                         }`,
                       },
+                      {
+                        id: 'table-checkin',
+                        icon: '💬',
+                        title: 'Table Check-in',
+                        desc: 'Served-table reminders, offers & phone preview',
+                      }
                     ].map((opt) => (
                       <button
                         key={opt.id}

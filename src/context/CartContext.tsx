@@ -1,4 +1,4 @@
-import { createContext, useEffect, useContext, useState, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
 
 export interface CartItem {
   id: string;
@@ -16,6 +16,7 @@ interface CartContextType {
   cartTotal: number;
   cartCount: number;
   clearCart: () => void;
+  replaceCart: (entries: Array<{ dish: any; qty: number }>) => void;
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
@@ -31,6 +32,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
       return [];
     }
   });
+
+  const replaceCart = useCallback((entries: Array<{ dish: any; qty: number }>) => {
+    setCart(
+      entries
+        .filter((e) => Number(e.qty) > 0)
+        .map((e) => ({
+          ...e.dish,
+          qty: Math.max(1, Math.floor(Number(e.qty))),
+        }))
+    );
+  }, []);
 
   const addToCart = (item: { id: string; name: string; price: number; veg: boolean; category: string }) => {
     setCart((prev) => {
@@ -75,8 +87,17 @@ export function CartProvider({ children }: { children: ReactNode }) {
   
 
   return (
-    <CartContext.Provider value={{ cart, addToCart, updateQty, cartTotal, cartCount, clearCart}}>
-      {children}
+<CartContext.Provider
+  value={{
+    cart,
+    addToCart,
+    updateQty,
+    clearCart,
+    replaceCart,
+    cartCount,
+    cartTotal,
+  }}
+>      {children}
     </CartContext.Provider>
   );
 }

@@ -3,6 +3,7 @@ import { useCart } from '../context/CartContext';
 import toast from 'react-hot-toast';
 import { playCustomerReadyAlert, unlockAudio } from '../utils/soundAlerts';
 import { isWebPushSupported, subscribeForOrderPush } from '../utils/webPush';
+import { resolveUsualOrder } from '../utils/orderUsual';
 
 interface MenuItem {
   id: string;
@@ -55,9 +56,22 @@ export default function CustomerMenu({
   const [showMenuSheet, setShowMenuSheet] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
 
-  const { cart, addToCart, updateQty, cartCount, cartTotal, clearCart } = useCart();
+  const { cart, addToCart, updateQty, cartCount, cartTotal, clearCart, replaceCart } = useCart();
   const [pastOrders, setPastOrders] = useState<any[]>([]);
-  const [activePromo, setActivePromo] = useState<any | null>(null);
+  const usualOrder = useMemo(
+    () => resolveUsualOrder(vendorId, menu),
+    [vendorId, menu]
+  );
+  
+  const handleOrderUsual = () => {
+    if (!usualOrder) return;
+    replaceCart(usualOrder.items);
+    if (usualOrder.skippedNames.length > 0) {
+      toast(`Skipped sold-out: ${usualOrder.skippedNames.join(', ')}`, { icon: 'ℹ️' });
+    }
+    onGoToCheckout();
+  };
+  const [activePromo, setActivePromo] = useState< any | null>(null);
 
   // 🧠 ACTIVE ORDER TRACKING STATES
   const [activeOrderId, setActiveOrderId] = useState(localStorage.getItem('activeOrderId') || null);
@@ -578,29 +592,36 @@ export default function CustomerMenu({
         )}
 
         {/* 5. PROTOTYPE "YOUR USUAL" 1-TAP REORDER CARD (`usual`) */}
-        {!searchQuery.trim() && pastOrders.length > 0 && (
-          <div className={`mx-4 mt-4 p-4 rounded-xl border ${themeVars.border} ${themeVars.surface}`}>
-            <div className="flex items-center justify-between">
-              <span className="text-[15px] font-semibold">Your usual</span>
-              <span className={`text-xs ${themeVars.text3}`}>
-                {new Date(pastOrders[0].date).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
-              </span>
-            </div>
-            <div className={`text-[15px] ${themeVars.text2} mt-0.5 mb-3 line-clamp-1`}>
-              {pastOrders[0].summary}
-            </div>
-            <button
-              onClick={() => {
-                pastOrders[0].rawItems?.forEach((item: any) => addToCart(item));
-                onGoToCheckout();
-              }}
-              style={{ backgroundColor: accent, color: '#1A1206' }}
-              className="w-full h-11 rounded-xl font-semibold text-base active:scale-[0.98] transition-transform"
-            >
-              Order usual · ₹{pastOrders[0].total}
-            </button>
-          </div>
-        )}
+     {!searchQuery.trim() && usualOrder && (
+       <div className={`mx-4 mt-4 p-4 rounded-xl border ${themeVars.border} ${themeVars.surface}`}>
+         <div className="flex items-center justify-between">
+           <span className="text-[15px] font-semibold">Your usual</span>
+           {pastOrders[0]?.date && (
+             <span className={`text-xs ${themeVars.text3}`}>
+               {new Date(pastOrders[0].date).toLocaleDateString(undefined, {
+                 month: 'short',
+                 day: 'numeric',
+               })}
+             </span>
+           )}
+         </div>
+         <div className={`text-[15px] ${themeVars.text2} mt-0.5 mb-3 line-clamp-1`}>
+           {usualOrder.summaryText}
+         </div>
+         {usualOrder.skippedNames.length > 0 && (
+           <p className={`text-xs ${themeVars.text3} -mt-2 mb-2.5`}>
+             Sold out today: {usualOrder.skippedNames.join(', ')}
+           </p>
+         )}
+         <button
+           onClick={handleOrderUsual}
+           style={{ backgroundColor: accent, color: '#1A1206' }}
+           className="w-full h-11 rounded-xl font-semibold text-base active:scale-[0.98] transition-transform tabular-nums"
+         >
+           Order usual · ₹{usualOrder.liveTotal}
+         </button>
+       </div>
+     )}
 
         {/* 6. PROTOTYPE 2-COLUMN DISH ROWS (`dish`) */}
         <div className="divide-y divide-[#E7DED0] dark:divide-[#3A352E]">

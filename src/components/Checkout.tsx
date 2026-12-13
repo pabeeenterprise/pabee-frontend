@@ -433,7 +433,9 @@ export default function Checkout({
       toast.success(
         razorpayProof
           ? `Payment verified! Order #${data.tokenNumber} sent to kitchen`
-          : `Order #${data.tokenNumber} placed successfully!`
+          : finalMode === 'UPI'
+          ? `Order #${data.tokenNumber} placed — complete UPI payment & show staff`
+          : `Order #${data.tokenNumber} placed! Pay at counter`
       );
 
       if (onOrderPlaced) {
@@ -1000,10 +1002,12 @@ export default function Checkout({
             className="w-full h-[52px] rounded-xl bg-[#E5B35C] text-[#1A1206] font-semibold text-[17px] text-center active:scale-[0.97] transition-transform disabled:opacity-40 disabled:pointer-events-none tabular-nums shadow-sm"
           >
             {isSubmitting
-              ? 'Checking with kitchen…'
-              : paymentMode === 'RAZORPAY' || paymentMode === 'UPI'
-              ? `Pay ₹${finalTotal} by UPI`
-              : `Place order · pay ₹${finalTotal} at counter`}
+  ? 'Checking with kitchen…'
+  : paymentMode === 'RAZORPAY'
+  ? `Pay ₹${finalTotal} by UPI`
+  : paymentMode === 'UPI'
+  ? `Place order · pay ₹${finalTotal} via UPI`
+  : `Place order · pay ₹${finalTotal} at counter`}
           </button>
         </div>
       </div>

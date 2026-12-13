@@ -28,6 +28,8 @@ interface OrderStatusPayload {
   status?: string;
   kitchenStatus?: string;
   paymentMode?: string;
+  paymentStatus?: 'PENDING' | 'PAID' | 'FAILED' | string;
+  pendingUpi?: { upiId?: string; qrImagePath?: string } | null;
   total?: number;
   vendorName?: string;
   customerLinks?: string[];
@@ -93,7 +95,6 @@ export default function OrderTracker({
 
   const [alertState, setAlertState] = useState<AlertCardState>(getInitialAlertState);
 
-  // Sync permission state whenever diner returns from browser site settings
   useEffect(() => {
     const syncPermission = () => {
       if (!pushSupported) {
@@ -114,7 +115,6 @@ export default function OrderTracker({
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [orderId, pushSupported]);
 
-  // 5-second live status + queue polling
   useEffect(() => {
     if (!orderId) return;
     let active = true;
@@ -170,7 +170,6 @@ export default function OrderTracker({
     [data.customerLinks]
   );
 
-  // One-time foreground chime + vibration when food becomes ready
   useEffect(() => {
     if (!orderId || !isReady) return;
     const ringKey = `pabee_rung_${orderId}`;
@@ -239,7 +238,6 @@ export default function OrderTracker({
     handleEnableAlerts();
   };
 
-  // Ring progress calculation (0.28 -> 0.88 based on queue & cooking state)
   const aheadCount = typeof data.aheadCount === 'number' ? data.aheadCount : 0;
   const etaMinutes = typeof data.etaMinutes === 'number' ? data.etaMinutes : 5;
   const progress = isReady
@@ -255,10 +253,21 @@ export default function OrderTracker({
   const queueTokens =
     data.queueTokens && data.queueTokens.length > 0 ? data.queueTokens : [data.token];
 
-  const paymentLabel =
-    String(data.paymentMode || '').toUpperCase() === 'CASH'
-      ? 'Pay at counter'
-      : 'Paid by UPI';
+  const normalizedMode = String(data.paymentMode || '').toUpperCase();
+  const isPaid = String(data.paymentStatus || '').toUpperCase() === 'PAID';
+  const isStaticUpiUnpaid = normalizedMode === 'UPI' && !isPaid;
+
+  const step1Label = isPaid ? 'Paid' : isStaticUpiUnpaid ? 'Unpaid' : 'Placed';
+
+  const paymentLabel = isPaid
+    ? normalizedMode === 'CASH'
+      ? 'Paid in cash'
+      : 'Paid by UPI'
+    : normalizedMode === 'CASH'
+    ? 'Pay at counter'
+    : isStaticUpiUnpaid
+    ? 'Awaiting UPI payment'
+    : 'Awaiting payment';
 
   return (
     <div className="min-h-screen bg-[#FFFFFF] text-[#111827] font-sans flex flex-col">
@@ -315,7 +324,6 @@ export default function OrderTracker({
           </section>
         ) : (
           <section className="flex flex-col items-center mb-6">
-            {/* Circular Progress Ring */}
             <div className="relative w-56 h-56 grid place-items-center">
               <svg
                 viewBox="0 0 220 220"
@@ -359,7 +367,6 @@ export default function OrderTracker({
               </div>
             </div>
 
-            {/* Token Queue Chips */}
             <div className="flex items-center justify-center gap-2 mt-4 flex-wrap">
               {queueTokens.map((tok, idx) => {
                 const isMine =
@@ -379,7 +386,6 @@ export default function OrderTracker({
               })}
             </div>
 
-            {/* Ahead & ETA Row */}
             <div className="flex items-center justify-center gap-4 mt-3 text-sm font-semibold text-[#1F2937]">
               <span className="inline-flex items-center gap-1.5">
                 <svg
@@ -420,7 +426,7 @@ export default function OrderTracker({
           </section>
         )}
 
-        {/* 3-Step Horizontal Stepper (Paid -> Making -> Ready) */}
+        {/* 3-Step Horizontal Stepper (Paid/Placed/Unpaid -> Making -> Ready) */}
         {!isCancelled && (
           <section className="border-t border-[#E5E7EB] pt-5 pb-4">
             <div className="relative flex items-start justify-between px-4">
@@ -432,25 +438,31 @@ export default function OrderTracker({
                 }}
               />
 
-              {/* Step 1: Paid */}
+              {/* Step 1 */}
               <div className="relative z-10 flex flex-col items-center gap-1.5">
-                <div className="w-10 h-10 rounded-full bg-[#108A48] text-white grid place-items-center">
-                  <svg
-                    width="18"
-                    height="18"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2.5"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  >
-                    <path d="M5 13l4 4L19 7" />
-                  </svg>
+                <div
+                  className={`w-10 h-10 rounded-full text-white grid place-items-center ${
+                    isStaticUpiUnpaid ? 'bg-[#E59819]' : 'bg-[#108A48]'
+                  }`}
+                >
+                  {isStaticUpiUnpaid ? (
+                    <span className="text-base font-black">!</span>
+                  ) : (
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M5 13l4 4L19 7" />
+                    </svg>
+                  )}
                 </div>
-                <span className="text-xs font-bold text-[#111827]">
-                  {String(data.paymentMode || '').toUpperCase() === 'CASH' ? 'Placed' : 'Paid'}
-                </span>
+                <span className="text-xs font-bold text-[#111827]">{step1Label}</span>
               </div>
 
               {/* Step 2: Making */}
@@ -516,6 +528,37 @@ export default function OrderTracker({
                 </span>
               </div>
             </div>
+          </section>
+        )}
+
+        {/* Unpaid Static UPI Payment Prompt */}
+        {isStaticUpiUnpaid && !isCancelled && (
+          <section className="rounded-2xl border-[1.5px] border-[#E5A93B] bg-[#FFFBEB] p-4 mb-4 space-y-2.5 text-center">
+            <p className="text-xs font-extrabold uppercase tracking-wider text-[#9A5B00]">
+              Payment pending · not yet verified
+            </p>
+            <p className="text-sm font-bold text-[#111827]">
+              Pay {typeof data.total === 'number' ? `₹${Math.round(data.total)}` : 'now'} via UPI & show receipt at counter
+            </p>
+            {data.pendingUpi?.qrImagePath && (
+              <img
+                src={data.pendingUpi.qrImagePath}
+                alt="Shop UPI QR"
+                className="w-40 h-40 mx-auto rounded-xl border border-[#E5E7EB] bg-white object-contain p-1"
+              />
+            )}
+            {data.pendingUpi?.upiId && (
+              <a
+                href={`upi://pay?pa=${encodeURIComponent(data.pendingUpi.upiId)}&pn=${encodeURIComponent(
+                  data.vendorName || vendorNameFallback
+                )}&am=${encodeURIComponent(String(Math.round(data.total || 0)))}&cu=INR&tn=${encodeURIComponent(
+                  `Order #${data.token}`
+                )}`}
+                className="inline-flex items-center justify-center w-full h-11 rounded-xl bg-[#111827] text-white text-sm font-bold active:scale-[0.98] transition-transform"
+              >
+                Open UPI App ({data.pendingUpi.upiId})
+              </a>
+            )}
           </section>
         )}
 

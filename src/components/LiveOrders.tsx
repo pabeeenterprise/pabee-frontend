@@ -1,5 +1,5 @@
-import { useState, useEffect, useMemo } from 'react';
-import { useAuth } from "@clerk/react";
+import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { useAuth } from '@clerk/react';
 import toast from 'react-hot-toast';
 import { playPickupReadyNotification } from '../utils/soundAlerts';
 import { printOrderSlip, type SlipType } from '../utils/thermalPrint';
@@ -16,6 +16,7 @@ export interface Order {
   id: string;
   createdAt: string;
   paymentMode: string;
+  paymentStatus?: string;
   kitchenStatus: string;
   total: number;
   token: number;
@@ -40,14 +41,23 @@ export default function LiveOrders({
   onRefresh,
   onOpenCheckinSettings,
 }: LiveOrdersProps) {
-  const [historyOrders, setHistoryOrders] = useState<Order[]>([]);
   const [queueTab, setQueueTab] = useState<'active' | 'history'>('active');
-  const [historyCount, setHistoryCount] = useState(0);
+  const [initialHistoryCount, setInitialHistoryCount] = useState(0);
+  const [checkinCount, setCheckinCount] = useState<number | null>(null);
   const [storeName, setStoreName] = useState('');
+  const [busyOrders, setBusyOrders] = useState<Record<string, boolean>>({});
+  const [localPaidIds, setLocalPaidIds] = useState<Record<string, boolean>>({});
+  const [confirmCancelId, setConfirmCancelId] = useState<string | null>(null);
+  const cancelTimerRef = useRef<number | null>(null);
 
   const { getToken } = useAuth();
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
 
+  useEffect(() => {
+    return () => {
+      if (cancelTimerRef.current) window.clearTimeout(cancelTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!vendorId) return;
@@ -58,6 +68,33 @@ export default function LiveOrders({
       })
       .catch(() => {});
   }, [vendorId, API_URL]);
+
+  // Load today's completed-only count so the History tab badge is accurate on initial open
+  const fetchTodayCompletedCount = useCallback(async () => {
+    if (!vendorId) return;
+    try {
+      const token = await getToken();
+      const res = await fetch(`${API_URL}/api/vendors/${vendorId}/sales?days=1`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const count = (data.orders || []).filter((o: Order) => {
+        if (String(o.kitchenStatus || '').toLowerCase() !== 'completed') return false;
+        return new Date(o.createdAt).getTime() >= startOfToday.getTime();
+      }).length;
+      setInitialHistoryCount(count);
+    } catch {
+      // silent count sync
+    }
+  }, [vendorId, API_URL, getToken]);
+
+  useEffect(() => {
+    fetchTodayCompletedCount();
+  }, [fetchTodayCompletedCount]);
 
   const handlePrint = (order: Order, type: SlipType) => {
     const res = printOrderSlip(
@@ -73,32 +110,6 @@ export default function LiveOrders({
       toast.success(`Sent #${order.token} ${type.toUpperCase()} to Bluetooth printer`);
     }
   };
-
- 
-  // Fetch completed orders strictly on demand
-  const fetchHistory = async () => {
-    try {
-      const token = await getToken();
-      const headers = { Authorization: `Bearer ${token}` };
-
-      const res = await fetch(`${API_URL}/api/vendors/${vendorId}/sales?days=1`, {
-        headers,
-        cache: 'no-store',
-      });
-      if (res.ok) {
-        const histData = await res.json();
-        setHistoryOrders(histData.orders || []);
-      }
-    } catch (err) {
-      console.error('History fetch failed', err);
-    }
-  };
-
-  useEffect(() => {
-    if (queueTab === 'history') {
-      fetchHistory();
-    }
-  }, [queueTab, vendorId]);
 
   // "To Make Now" Aggregation Across All Unfinished Orders
   const toMakeAggregation = useMemo((): [string, number][] => {
@@ -118,8 +129,51 @@ export default function LiveOrders({
     return Math.max(0, Math.floor((Date.now() - new Date(createdAt).getTime()) / 60000));
   };
 
+  const setOrderBusy = (orderId: string, busy: boolean) => {
+    setBusyOrders((prev) => ({ ...prev, [orderId]: busy }));
+  };
+
+  // Staff confirmation for static UPI or Cash payments (BUG-003)
+  const confirmPayment = async (order: Order) => {
+    if (busyOrders[order.id]) return;
+    setOrderBusy(order.id, true);
+    setLocalPaidIds((prev) => ({ ...prev, [order.id]: true }));
+
+    try {
+      const token = await getToken();
+      const res = await fetch(`${API_URL}/api/orders/${order.id}/payment-status`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ paymentStatus: 'PAID' }),
+      });
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => null);
+        throw new Error(errData?.error || `Failed (${res.status})`);
+      }
+
+      toast.success(`#${order.token} payment confirmed ✅`);
+      await onRefresh();
+    } catch (err: any) {
+      setLocalPaidIds((prev) => {
+        const next = { ...prev };
+        delete next[order.id];
+        return next;
+      });
+      toast.error(err?.message || 'Could not confirm payment');
+    } finally {
+      setOrderBusy(order.id, false);
+    }
+  };
+
   // Kitchen Lifecycle Status Updates
   const updateStatus = async (orderId: string, status: string) => {
+    if (busyOrders[orderId]) return;
+    setOrderBusy(orderId, true);
+
     try {
       const token = await getToken();
       const targetOrder = orders.find((o) => o.id === orderId);
@@ -140,18 +194,37 @@ export default function LiveOrders({
           if (targetOrder) {
             playPickupReadyNotification(targetOrder);
           }
-          fetchHistory();
+          fetchTodayCompletedCount();
         } else if (status === 'cancelled') {
           toast.error('Order cancelled & stock restored');
         }
-        onRefresh();
+        await onRefresh();
       } else {
         const errData = await res.json().catch(() => null);
         toast.error(errData?.error || `Failed to update status (${res.status})`);
       }
     } catch {
       toast.error('Network error while updating status');
+    } finally {
+      setOrderBusy(orderId, false);
     }
+  };
+
+  // Two-tap cancel confirmation (prevents accidental single-tap cancellation)
+  const handleCancelTap = (orderId: string) => {
+    if (busyOrders[orderId]) return;
+    if (confirmCancelId === orderId) {
+      if (cancelTimerRef.current) window.clearTimeout(cancelTimerRef.current);
+      setConfirmCancelId(null);
+      updateStatus(orderId, 'cancelled');
+      return;
+    }
+
+    setConfirmCancelId(orderId);
+    if (cancelTimerRef.current) window.clearTimeout(cancelTimerRef.current);
+    cancelTimerRef.current = window.setTimeout(() => {
+      setConfirmCancelId((curr) => (curr === orderId ? null : curr));
+    }, 3000);
   };
 
   if (loading) {
@@ -161,6 +234,8 @@ export default function LiveOrders({
       </div>
     );
   }
+
+  const displayedHistoryCount = checkinCount ?? initialHistoryCount;
 
   return (
     <div className="flex flex-col h-full bg-[#121110] text-[#F5F0E8] overflow-hidden">
@@ -204,7 +279,7 @@ export default function LiveOrders({
               : 'bg-[#1C1A18] text-[#9A9184] hover:text-[#F5F0E8]'
           }`}
         >
-          Completed History ({historyCount ||historyOrders.length})
+          Completed History ({displayedHistoryCount})
         </button>
       </div>
 
@@ -223,6 +298,15 @@ export default function LiveOrders({
                 const ageMins = getAgeMinutes(order.createdAt);
                 const isLate = ageMins >= 10;
                 const isSoon = ageMins >= 5 && ageMins < 10;
+                const isBusy = Boolean(busyOrders[order.id]);
+                const isConfirmingCancel = confirmCancelId === order.id;
+
+                const payMode = String(order.paymentMode || 'CASH').toUpperCase();
+                const isPaid =
+                  localPaidIds[order.id] ||
+                  String(order.paymentStatus || '').toUpperCase() === 'PAID';
+                const isUnpaidUpi = !isPaid && payMode === 'UPI';
+                const isUnpaidCash = !isPaid && payMode === 'CASH';
 
                 return (
                   <article
@@ -260,8 +344,21 @@ export default function LiveOrders({
                           >
                             {ageMins === 0 ? 'Just now' : `${ageMins}m ago`}
                           </span>
-                          <div className="text-[11px] font-semibold text-[#5CC97B]">
-                            ₹{order.total} · {order.paymentMode}
+                          <div
+                            className={`text-[11px] font-bold tabular-nums ${
+                              isPaid
+                                ? 'text-[#5CC97B]'
+                                : isUnpaidUpi
+                                ? 'text-amber-400'
+                                : 'text-[#C7BFB2]'
+                            }`}
+                          >
+                            ₹{order.total} ·{' '}
+                            {isPaid
+                              ? `PAID (${payMode})`
+                              : isUnpaidUpi
+                              ? 'UNPAID UPI'
+                              : `${payMode} (Unpaid)`}
                           </div>
                         </div>
                       </div>
@@ -286,6 +383,26 @@ export default function LiveOrders({
                     </div>
 
                     <div className="pt-2.5 border-t border-[#3A352E]/60 space-y-2">
+                      {/* Payment Confirmation Bar for Unpaid Static UPI or Cash */}
+                      {(isUnpaidUpi || isUnpaidCash) && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => confirmPayment(order)}
+                          className={`w-full h-9 rounded-lg font-bold text-xs active:scale-[0.98] transition-all disabled:opacity-40 ${
+                            isUnpaidUpi
+                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30'
+                              : 'bg-[#26231F] text-[#5CC97B] border border-[#5CC97B]/40 hover:bg-[#15291B]'
+                          }`}
+                        >
+                          {isBusy
+                            ? 'Saving…'
+                            : isUnpaidUpi
+                            ? `✓ Confirm UPI Paid (₹${order.total})`
+                            : `✓ Mark Cash Paid (₹${order.total})`}
+                        </button>
+                      )}
+
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
@@ -304,30 +421,39 @@ export default function LiveOrders({
                       </div>
 
                       <div className="flex gap-2">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleCancelTap(order.id)}
+                          className={`w-1/3 h-10 rounded-lg font-bold text-xs transition-colors disabled:opacity-40 ${
+                            isConfirmingCancel
+                              ? 'bg-red-600 text-white border border-red-500'
+                              : 'bg-red-900/30 text-red-400 border border-red-500/30 hover:bg-red-900/50'
+                          }`}
+                        >
+                          {isConfirmingCancel ? 'Confirm?' : 'Cancel'}
+                        </button>
+
                         {order.kitchenStatus === 'pending' && (
                           <button
+                            type="button"
+                            disabled={isBusy}
                             onClick={() => updateStatus(order.id, 'preparing')}
-                            className="w-full h-10 rounded-lg bg-[#E5B35C] text-[#1A1206] font-bold text-xs active:scale-[0.98] transition-transform"
+                            className="w-2/3 h-10 rounded-lg bg-[#E5B35C] text-[#1A1206] font-bold text-xs active:scale-[0.98] transition-transform disabled:opacity-40"
                           >
-                            Start Cooking 🔥
+                            {isBusy ? 'Saving…' : 'Start Cooking 🔥'}
                           </button>
                         )}
 
                         {order.kitchenStatus === 'preparing' && (
-                          <>
-                            <button
-                              onClick={() => updateStatus(order.id, 'cancelled')}
-                              className="w-1/3 h-10 rounded-lg bg-red-900/30 text-red-400 border border-red-500/30 font-bold text-xs hover:bg-red-900/50"
-                            >
-                              Cancel
-                            </button>
-                            <button
-                              onClick={() => updateStatus(order.id, 'completed')}
-                              className="w-2/3 h-10 rounded-lg bg-[#5CC97B] text-[#15291B] font-extrabold text-xs active:scale-[0.98] transition-transform"
-                            >
-                              Mark Ready ✅
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => updateStatus(order.id, 'completed')}
+                            className="w-2/3 h-10 rounded-lg bg-[#5CC97B] text-[#15291B] font-extrabold text-xs active:scale-[0.98] transition-transform disabled:opacity-40"
+                          >
+                            {isBusy ? 'Saving…' : 'Mark Ready ✅'}
+                          </button>
                         )}
                       </div>
                     </div>
@@ -342,7 +468,7 @@ export default function LiveOrders({
             storeName={storeName}
             onReprint={(hist) => handlePrint(hist, 'bill')}
             onOpenSettings={onOpenCheckinSettings}
-            onCountChange={setHistoryCount}
+            onCountChange={setCheckinCount}
           />
         )}
       </div>

@@ -55,6 +55,8 @@ export default function CustomerMenu({
   const [detailItem, setDetailItem] = useState<MenuItem | null>(null);
   const [showMenuSheet, setShowMenuSheet] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<'network' | 'not_found' | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   const { cart, addToCart, updateQty, cartCount, cartTotal, clearCart, replaceCart } = useCart();
   const [pastOrders, setPastOrders] = useState<any[]>([]);
@@ -204,30 +206,45 @@ export default function CustomerMenu({
 
   // 📦 FETCH PROFILE, MENU & PROMOS (plus background refresh for Auto-86)
   useEffect(() => {
+    let cancelled = false;
     let realDbIdRef: string | null = null;
     const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
-
-    const fetchMenuOnly = async (dbId: string) => {
+  
+    const fetchMenuOnly = async (dbId: string, isInitial = false): Promise<boolean> => {
       try {
-        const menuRes = await fetch(`${API_URL}/api/vendors/${dbId}/menu`);
-        if (menuRes.ok) {
-          const menuData = await menuRes.json();
+        const menuRes = await fetch(`${API_URL}/api/vendors/${dbId}/menu`, { cache: 'no-store' });
+        if (!menuRes.ok) return false;
+        const menuData = await menuRes.json();
+        if (!cancelled) {
           setMenu(menuData.items && Array.isArray(menuData.items) ? menuData.items : []);
         }
-      } catch (e) {
-        // silent background sync
+        return true;
+      } catch {
+        if (isInitial && !cancelled) setLoadError('network');
+        return false;
       }
     };
-
+  
     const fetchData = async () => {
+      setLoading(true);
+      setLoadError(null);
       try {
-        const profileRes = await fetch(`${API_URL}/api/vendors/${vendorId}/profile`);
-        if (!profileRes.ok) {
-          setLoading(false);
+        const profileRes = await fetch(`${API_URL}/api/vendors/${vendorId}/profile`, { cache: 'no-store' });
+        if (profileRes.status === 404) {
+          if (!cancelled) {
+            setVendorProfile(null);
+            setLoadError('not_found');
+          }
           return;
         }
-
+        if (!profileRes.ok) {
+          if (!cancelled) setLoadError('network');
+          return;
+        }
+  
         const profileData = await profileRes.json();
+        if (cancelled) return;
+  
         setVendorProfile({
           id: profileData.id,
           name: profileData.name || 'Your Store',
@@ -240,14 +257,18 @@ export default function CustomerMenu({
           showOfferStrip: profileData.showOfferStrip || false,
           offerText: profileData.offerText || '',
         });
-
+  
         const realDbId = profileData.id;
         realDbIdRef = realDbId;
-
-        await fetchMenuOnly(realDbId);
-
+  
+        const menuOk = await fetchMenuOnly(realDbId, true);
+        if (!menuOk && !cancelled) {
+          setLoadError('network');
+          return;
+        }
+  
         const promoRes = await fetch(`${API_URL}/api/vendors/${realDbId}/promos`);
-        if (promoRes.ok) {
+        if (promoRes.ok && !cancelled) {
           const promoData = await promoRes.json();
           const active = promoData.promos?.find((p: any) => {
             const isNotExpired =
@@ -258,20 +279,23 @@ export default function CustomerMenu({
         }
       } catch (err) {
         console.error('Failed to load data', err);
+        if (!cancelled) setLoadError('network');
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     };
-
+  
     fetchData();
-
-    // Sync menu availability every 15s so Auto-86 updates live
+  
     const menuSync = setInterval(() => {
-      if (realDbIdRef) fetchMenuOnly(realDbIdRef);
+      if (realDbIdRef) fetchMenuOnly(realDbIdRef, false);
     }, 15000);
-
-    return () => clearInterval(menuSync);
-  }, [vendorId]);
+  
+    return () => {
+      cancelled = true;
+      clearInterval(menuSync);
+    };
+  }, [vendorId, reloadTick]);
 
   // 🧮 DERIVED CATEGORIES, FILTERED ITEMS & PREP PULSE
   const categories = useMemo(() => {
@@ -327,7 +351,28 @@ export default function CustomerMenu({
     );
   }
 
-  if (!vendorProfile) {
+  if (loadError === 'network') {
+    return (
+      <div className="min-h-screen bg-[#121110] text-[#F5F0E8] flex flex-col items-center justify-center text-center px-6">
+        <div className="w-14 h-14 rounded-xl bg-[#26231F] text-[#E5B35C] font-bold text-2xl grid place-items-center mb-4">
+          !
+        </div>
+        <h2 className="text-xl font-semibold mb-1">Couldn't load the menu</h2>
+        <p className="text-[#C7BFB2] text-sm max-w-xs mb-5">
+          Check your internet connection and try again.
+        </p>
+        <button
+          type="button"
+          onClick={() => setReloadTick((n) => n + 1)}
+          className="min-h-[44px] px-6 rounded-xl bg-[#E5B35C] text-[#1A1206] font-bold text-sm active:scale-95 transition-transform"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
+  
+  if (!vendorProfile || loadError === 'not_found') {
     return (
       <div className="min-h-screen bg-[#121110] text-[#F5F0E8] flex flex-col items-center justify-center text-center px-6">
         <div className="w-14 h-14 rounded-xl bg-[#26231F] text-[#9A9184] font-bold text-2xl grid place-items-center mb-4">

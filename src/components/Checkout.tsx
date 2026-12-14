@@ -92,10 +92,19 @@ export default function Checkout({
   const [discountAmount, setDiscountAmount] = useState(0);
   const [appliedPromoCode, setAppliedPromoCode] = useState<string | null>(null);
 
-  // Payment States
+  // Payment, Submission Guard & Inline Field Validation
   const [paymentMode, setPaymentMode] = useState<'RAZORPAY' | 'UPI' | 'CASH'>('CASH');
   const [vendorPayment, setVendorPayment] = useState<VendorPaymentConfig | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const phoneInputRef = useRef<HTMLInputElement>(null);
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; phone?: string }>({});
+
+  const selectPaymentMode = (mode: 'RAZORPAY' | 'UPI' | 'CASH') => {
+    setPaymentMode(mode);
+    localStorage.setItem('ou_last_payment_mode', mode);
+  };
 
   // Check-in Reorder Context (Reminder or Offer)
   const [checkinContext, setCheckinContext] = useState<{
@@ -118,12 +127,9 @@ export default function Checkout({
   });
   const autoAddedOfferRef = useRef<string | null>(null);
 
-  // Strictly required by default until a vendor explicitly turns it off
   const requirePhone = vendorPayment?.requireCustomerPhone ?? true;
-
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
 
-  // Always start at the top of checkout even if CustomerMenu was scrolled down
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
@@ -163,7 +169,14 @@ export default function Checkout({
         if (payRes.ok) {
           const data: VendorPaymentConfig = await payRes.json();
           setVendorPayment(data);
-          if (!data.available) {
+          const savedMode = localStorage.getItem('ou_last_payment_mode');
+          if (savedMode === 'CASH') {
+            setPaymentMode('CASH');
+          } else if (savedMode === 'RAZORPAY' && data.available && data.paymentType === 'RAZORPAY') {
+            setPaymentMode('RAZORPAY');
+          } else if (savedMode === 'UPI' && data.available && data.paymentType === 'UPI') {
+            setPaymentMode('UPI');
+          } else if (!data.available) {
             setPaymentMode('CASH');
           } else if (data.paymentType === 'RAZORPAY') {
             setPaymentMode('RAZORPAY');
@@ -396,6 +409,7 @@ export default function Checkout({
         toast.error(data.error || 'Order failed. Check payment or ingredient availability.', {
           duration: 7000,
         });
+        submittingRef.current = false;
         setIsSubmitting(false);
         return false;
       }
@@ -438,6 +452,9 @@ export default function Checkout({
           : `Order #${data.tokenNumber} placed! Pay at counter`
       );
 
+      submittingRef.current = false;
+      setIsSubmitting(false);
+
       if (onOrderPlaced) {
         onOrderPlaced(data.id, vendorName);
       } else {
@@ -446,6 +463,7 @@ export default function Checkout({
       return true;
     } catch (err: any) {
       toast.error(err.message || 'Network error while placing order');
+      submittingRef.current = false;
       setIsSubmitting(false);
       return false;
     }
@@ -453,6 +471,8 @@ export default function Checkout({
 
   const handlePlaceOrder = async () => {
     unlockAudio(); // Must run synchronously inside the button tap
+    if (submittingRef.current) return;
+
     if (cart.length === 0) {
       toast.error('Your cart is empty');
       return;
@@ -461,19 +481,26 @@ export default function Checkout({
     const cleanPhone = normalizeIndianPhone(phone);
 
     if (!customerName.trim()) {
-      toast.error('Please enter your name');
+      setFieldErrors({ name: 'Please enter your name' });
+      nameInputRef.current?.focus();
+      nameInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
 
     if (requirePhone && cleanPhone.length !== 10) {
-      toast.error('Please enter a valid 10-digit mobile number');
+      setFieldErrors({ phone: 'Please enter a valid 10-digit mobile number' });
+      phoneInputRef.current?.focus();
+      phoneInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
 
+    setFieldErrors({});
+    submittingRef.current = true;
     setIsSubmitting(true);
 
     const hasStock = await checkLiveStock();
     if (!hasStock) {
+      submittingRef.current = false;
       setIsSubmitting(false);
       return;
     }
@@ -508,7 +535,7 @@ export default function Checkout({
           key: vendorPayment?.razorpayKeyId,
           amount: orderData.amount,
           currency: orderData.currency || 'INR',
-          name: 'Food Order',
+          name: vendorName || 'OrderUstaad',
           description: `Order for ${customerName.trim()}`,
           order_id: orderData.id,
           handler: async function (response: {
@@ -524,6 +551,7 @@ export default function Checkout({
           },
           modal: {
             ondismiss: () => {
+              submittingRef.current = false;
               setIsSubmitting(false);
             },
           },
@@ -540,11 +568,13 @@ export default function Checkout({
         const rzp = new window.Razorpay(options);
         rzp.on('payment.failed', () => {
           toast.error('Payment cancelled or rejected');
+          submittingRef.current = false;
           setIsSubmitting(false);
         });
         rzp.open();
       } catch (err: any) {
         toast.error(err.message || 'Payment initiation failed');
+        submittingRef.current = false;
         setIsSubmitting(false);
       }
     } else {
@@ -555,9 +585,10 @@ export default function Checkout({
   return (
     <div className="min-h-screen bg-[#FFFBF5] dark:bg-[#121110] text-[#1C1A17] dark:text-[#F5F0E8] pb-32 font-sans">
       <div className="max-w-xl mx-auto">
-        {/* Top Navigation Bar (`topbar`) */}
+        {/* Top Navigation Bar */}
         <div className="sticky top-0 z-20 bg-[#FFFBF5] dark:bg-[#121110] border-b border-[#E7DED0] dark:border-[#3A352E] px-4 py-2 flex items-center gap-2">
           <button
+            type="button"
             onClick={onBack}
             className="w-11 h-11 rounded-xl flex items-center justify-center font-bold text-xl text-[#8A5A00] dark:text-[#E5B35C] active:scale-90 transition-transform"
             aria-label="Back to menu"
@@ -573,6 +604,7 @@ export default function Checkout({
           </div>
 
           <button
+            type="button"
             onClick={handleListenOrder}
             className="ml-auto min-h-[36px] px-3.5 rounded-full border border-[#E7DED0] dark:border-[#3A352E] bg-white dark:bg-[#1C1A18] text-sm font-semibold flex items-center gap-1.5 active:scale-95 transition-transform"
           >
@@ -581,7 +613,7 @@ export default function Checkout({
           </button>
         </div>
 
-        {/* Compact Collapsible Summary Bar (Collapsed by default so Details + Pay appear immediately) */}
+        {/* Compact Collapsible Summary Bar */}
         <div className="mx-4 mt-3 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm overflow-hidden">
           <button
             type="button"
@@ -613,7 +645,6 @@ export default function Checkout({
 
           {showOrderDetails && (
             <div className="border-t border-[#E7DED0] dark:border-[#3A352E]">
-              {/* Itemized Cart Lines */}
               <div className="divide-y divide-[#E7DED0] dark:divide-[#3A352E]">
                 {cart.length === 0 ? (
                   <div className="p-6 text-center text-sm text-[#7A7266] dark:text-[#9A9184]">
@@ -674,7 +705,6 @@ export default function Checkout({
                 )}
               </div>
 
-              {/* Bill Breakdown + Promo Code */}
               <div className="p-3.5 border-t border-[#E7DED0] dark:border-[#3A352E] space-y-1.5 text-sm">
                 <div className="flex justify-between tabular-nums">
                   <span>Item total</span>
@@ -766,7 +796,6 @@ export default function Checkout({
                 </div>
               </div>
 
-              {/* Cross-Sells inside expanded drawer so payment stays above the fold */}
               {crossSells.length > 0 && (
                 <div className="py-3 border-t border-[#E7DED0] dark:border-[#3A352E]">
                   <div className="text-xs font-semibold px-3.5 mb-2 text-[#5C554B] dark:text-[#C7BFB2]">
@@ -804,7 +833,7 @@ export default function Checkout({
           )}
         </div>
 
-        {/* Diner Details Box (`box`) — Visible immediately above the fold */}
+        {/* Diner Details Box */}
         <form
           autoComplete="on"
           onSubmit={(e) => e.preventDefault()}
@@ -813,16 +842,30 @@ export default function Checkout({
           <div>
             <label className="block text-sm font-semibold mb-1">Your Name *</label>
             <input
+              ref={nameInputRef}
               type="text"
               name="name"
               autoComplete="name"
               enterKeyHint={requirePhone ? 'next' : 'done'}
+              aria-invalid={Boolean(fieldErrors.name)}
               required
               placeholder="e.g. Tejas"
               value={customerName}
-              onChange={(e) => setCustomerName(e.target.value)}
-              className="w-full h-12 rounded-lg border border-[#E7DED0] dark:border-[#3A352E] bg-[#F6F0E6] dark:bg-[#26231F] px-3.5 text-base outline-none focus:border-[#E5B35C]"
+              onChange={(e) => {
+                setCustomerName(e.target.value);
+                if (fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: undefined }));
+              }}
+              className={`w-full h-12 rounded-lg border bg-[#F6F0E6] dark:bg-[#26231F] px-3.5 text-base outline-none focus:border-[#E5B35C] ${
+                fieldErrors.name
+                  ? 'border-red-500'
+                  : 'border-[#E7DED0] dark:border-[#3A352E]'
+              }`}
             />
+            {fieldErrors.name && (
+              <p role="alert" className="text-xs font-semibold text-red-500 mt-1">
+                {fieldErrors.name}
+              </p>
+            )}
           </div>
 
           {requirePhone && (
@@ -831,17 +874,31 @@ export default function Checkout({
                 Mobile number (for order status) *
               </label>
               <input
+                ref={phoneInputRef}
                 type="tel"
                 name="tel"
                 autoComplete="tel"
                 inputMode="numeric"
                 enterKeyHint="done"
+                aria-invalid={Boolean(fieldErrors.phone)}
                 required
                 placeholder="10-digit mobile number"
                 value={phone}
-                onChange={(e) => setPhone(normalizeIndianPhone(e.target.value))}
-                className="w-full h-12 rounded-lg border border-[#E7DED0] dark:border-[#3A352E] bg-[#F6F0E6] dark:bg-[#26231F] px-3.5 text-base outline-none focus:border-[#E5B35C]"
+                onChange={(e) => {
+                  setPhone(normalizeIndianPhone(e.target.value));
+                  if (fieldErrors.phone) setFieldErrors((prev) => ({ ...prev, phone: undefined }));
+                }}
+                className={`w-full h-12 rounded-lg border bg-[#F6F0E6] dark:bg-[#26231F] px-3.5 text-base outline-none focus:border-[#E5B35C] ${
+                  fieldErrors.phone
+                    ? 'border-red-500'
+                    : 'border-[#E7DED0] dark:border-[#3A352E]'
+                }`}
               />
+              {fieldErrors.phone && (
+                <p role="alert" className="text-xs font-semibold text-red-500 mt-1">
+                  {fieldErrors.phone}
+                </p>
+              )}
             </div>
           )}
 
@@ -893,7 +950,7 @@ export default function Checkout({
           </button>
         </form>
 
-        {/* Payment Method Radios (`pc`) — Visible immediately below Diner Details */}
+        {/* Payment Method Radios */}
         <div className="mx-4 mt-3 p-4 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm space-y-2.5">
           <div className="text-[15px] font-semibold text-[#5C554B] dark:text-[#C7BFB2] mb-1">
             Pay by
@@ -902,7 +959,7 @@ export default function Checkout({
           {vendorPayment?.available && vendorPayment?.paymentType === 'RAZORPAY' && (
             <button
               type="button"
-              onClick={() => setPaymentMode('RAZORPAY')}
+              onClick={() => selectPaymentMode('RAZORPAY')}
               className={`w-full min-h-[64px] rounded-xl p-3.5 flex items-center gap-3.5 text-left border transition-all ${
                 paymentMode === 'RAZORPAY'
                   ? 'border-2 border-[#1C1A17] dark:border-[#F5F0E8] bg-[#F6F0E6] dark:bg-[#26231F]'
@@ -928,7 +985,7 @@ export default function Checkout({
           {vendorPayment?.available && vendorPayment?.paymentType === 'UPI' && (
             <button
               type="button"
-              onClick={() => setPaymentMode('UPI')}
+              onClick={() => selectPaymentMode('UPI')}
               className={`w-full min-h-[64px] rounded-xl p-3.5 flex items-center gap-3.5 text-left border transition-all ${
                 paymentMode === 'UPI'
                   ? 'border-2 border-[#1C1A17] dark:border-[#F5F0E8] bg-[#F6F0E6] dark:bg-[#26231F]'
@@ -953,7 +1010,7 @@ export default function Checkout({
 
           <button
             type="button"
-            onClick={() => setPaymentMode('CASH')}
+            onClick={() => selectPaymentMode('CASH')}
             className={`w-full min-h-[64px] rounded-xl p-3.5 flex items-center gap-3.5 text-left border transition-all ${
               paymentMode === 'CASH'
                 ? 'border-2 border-[#1C1A17] dark:border-[#F5F0E8] bg-[#F6F0E6] dark:bg-[#26231F]'
@@ -976,7 +1033,7 @@ export default function Checkout({
           </button>
         </div>
 
-        {/* Sticky Bottom Action Bar (`bottom`) */}
+        {/* Sticky Bottom Action Bar */}
         <div className="fixed left-0 right-0 bottom-0 bg-[#FFFBF5] dark:bg-[#121110] border-t border-[#E7DED0] dark:border-[#3A352E] px-4 pt-2.5 pb-5 z-30 max-w-xl mx-auto">
           {totalDiscount > 0 && (
             <div className="h-9 rounded-lg bg-[#E7F4EA] dark:bg-[#15291B] text-[#146C31] dark:text-[#5CC97B] font-semibold text-xs flex items-center justify-center gap-1.5 mb-2">
@@ -997,17 +1054,18 @@ export default function Checkout({
           )}
 
           <button
+            type="button"
             onClick={handlePlaceOrder}
             disabled={isSubmitting || cart.length === 0}
             className="w-full h-[52px] rounded-xl bg-[#E5B35C] text-[#1A1206] font-semibold text-[17px] text-center active:scale-[0.97] transition-transform disabled:opacity-40 disabled:pointer-events-none tabular-nums shadow-sm"
           >
             {isSubmitting
-  ? 'Checking with kitchen…'
-  : paymentMode === 'RAZORPAY'
-  ? `Pay ₹${finalTotal} by UPI`
-  : paymentMode === 'UPI'
-  ? `Place order · pay ₹${finalTotal} via UPI`
-  : `Place order · pay ₹${finalTotal} at counter`}
+              ? 'Checking with kitchen…'
+              : paymentMode === 'RAZORPAY'
+              ? `Pay ₹${finalTotal} by UPI`
+              : paymentMode === 'UPI'
+              ? `Place order · pay ₹${finalTotal} via UPI`
+              : `Place order · pay ₹${finalTotal} at counter`}
           </button>
         </div>
       </div>

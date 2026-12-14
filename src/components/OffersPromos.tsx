@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
-import { useAuth } from "@clerk/react";
+import { useAuth } from '@clerk/react';
 import toast from 'react-hot-toast';
+import { useTapToConfirm } from '../utils/useTapToConfirm';
 
 interface Promo {
   id: string;
@@ -27,6 +28,7 @@ interface PromoPreset {
 export default function OffersPromos({ vendorId }: { vendorId: string }) {
   const { getToken } = useAuth();
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
+  const { isArmed, confirm } = useTapToConfirm(3000);
 
   const [promos, setPromos] = useState<Promo[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
@@ -46,7 +48,6 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
   const [isCreatingPromo, setIsCreatingPromo] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
-  // Prototype Quick Presets
   const PRESETS: PromoPreset[] = [
     { label: 'Flat ₹20 Off', code: 'SAVE20', type: 'FLAT', value: 20, minOrderValue: 100, applyTo: 'ALL' },
     { label: '10% Off All Orders', code: 'TASTY10', type: 'PERCENTAGE', value: 10, minOrderValue: 0, applyTo: 'ALL' },
@@ -101,7 +102,6 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
     if (vendorId) fetchPromoData();
   }, [vendorId]);
 
-  // Apply a Preset to Form
   const applyPreset = (preset: PromoPreset) => {
     setCode(preset.code);
     setType(preset.type);
@@ -111,7 +111,38 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
     setShowCreateModal(true);
   };
 
-  // 2. Save Public Marquee Broadcast Strip
+  // 2. Toggle & Save Public Marquee Broadcast Strip
+  const handleToggleMarquee = async () => {
+    if (isUpdatingMarquee) return;
+    const next = !showOfferStrip;
+    setShowOfferStrip(next);
+
+    if (!next) {
+      setIsUpdatingMarquee(true);
+      try {
+        const token = await getToken();
+        const res = await fetch(`${API_URL}/api/vendors/${vendorId}/branding`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            showOfferStrip: false,
+            offerText: offerText.trim(),
+          }),
+        });
+        if (!res.ok) throw new Error('Failed to turn off banner');
+        toast.success('Broadcast strip turned off');
+      } catch {
+        setShowOfferStrip(true);
+        toast.error('Failed to turn off banner');
+      } finally {
+        setIsUpdatingMarquee(false);
+      }
+    }
+  };
+
   const handleSaveMarquee = async () => {
     setIsUpdatingMarquee(true);
     try {
@@ -137,11 +168,21 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
     }
   };
 
-  // 3. Create or Update Promo
+  // 3. Create or Update Promo (with 1-100% validation)
   const handleSavePromo = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!code.trim() || !value) {
       toast.error('Add a code and discount value');
+      return;
+    }
+
+    const numValue = Number(value);
+    if (!Number.isFinite(numValue) || numValue <= 0) {
+      toast.error('Enter a valid discount greater than 0');
+      return;
+    }
+    if (type === 'PERCENTAGE' && (numValue < 1 || numValue > 100)) {
+      toast.error('Percentage discount must be between 1% and 100%');
       return;
     }
 
@@ -157,7 +198,7 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
         body: JSON.stringify({
           code: code.trim().toUpperCase(),
           type,
-          value: Number(value),
+          value: numValue,
           minOrderValue: Number(minOrderValue) || 0,
           applyTo,
         }),
@@ -168,7 +209,7 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
         throw new Error(data.error || 'Failed to save offer');
       }
 
-      toast.success(`Promo ${code.toUpperCase()} is now live!`);
+      toast.success(`Promo ${code.trim().toUpperCase()} is now live!`);
       setShowCreateModal(false);
       setCode('');
       setValue('');
@@ -183,10 +224,8 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
     }
   };
 
-  // 4. Delete Promo
-  const handleDeletePromo = async (promoId: string) => {
-    if (!window.confirm('Delete this promo code?')) return;
-
+  // 4. Delete Promo (triggered via two-tap confirmation)
+  const deletePromo = async (promoId: string) => {
     try {
       const token = await getToken();
       const res = await fetch(`${API_URL}/api/vendors/${vendorId}/promos/${promoId}`, {
@@ -197,6 +236,8 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
       if (res.ok) {
         toast.success('Promo deleted');
         setPromos((prev) => prev.filter((p) => p.id !== promoId));
+      } else {
+        toast.error('Failed to delete promo');
       }
     } catch {
       toast.error('Failed to delete promo');
@@ -213,22 +254,22 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
 
   return (
     <div className="max-w-xl mx-auto space-y-5 text-[#F5F0E8] font-sans pb-16">
-      
       {/* 1. Public Menu Deal Broadcast Marquee */}
       <div className="p-4 rounded-2xl bg-[#1C1A18] border border-[#3A352E] shadow-sm space-y-3">
         <div className="flex items-center justify-between">
           <div>
             <h3 className="text-base font-bold text-white">Public Deal Ticker</h3>
             <p className="text-xs text-[#9A9184] mt-0.5">
-              Flashes an animated ticker tape across the diner&apos;s phone
+              Flashes an animated ticker tape across the diner's phone
             </p>
           </div>
 
           <button
             type="button"
-            onClick={() => setShowOfferStrip(!showOfferStrip)}
+            onClick={handleToggleMarquee}
+            disabled={isUpdatingMarquee}
             aria-pressed={showOfferStrip}
-            className="flex items-center min-h-[44px]"
+            className="flex items-center min-h-[44px] disabled:opacity-50"
           >
             <span
               className={`w-11 h-6 rounded-full relative transition-colors ${
@@ -260,6 +301,7 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
             </div>
 
             <button
+              type="button"
               onClick={handleSaveMarquee}
               disabled={isUpdatingMarquee}
               className="w-full h-11 rounded-lg bg-[#26231F] border border-[#3A352E] text-xs font-bold text-[#E5B35C] hover:border-[#E5B35C] active:scale-[0.98] transition-transform disabled:opacity-50"
@@ -302,6 +344,7 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
         </div>
 
         <button
+          type="button"
           onClick={() => {
             setCode('');
             setValue('');
@@ -341,11 +384,16 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
               </div>
 
               <button
-                onClick={() => handleDeletePromo(p.id)}
-                className="w-9 h-9 rounded-lg border border-red-500/30 text-red-400 flex items-center justify-center hover:bg-red-500/10 active:scale-90 transition-transform text-sm font-bold"
-                aria-label={`Delete promo ${p.code}`}
+                type="button"
+                onClick={() => confirm(p.id, () => deletePromo(p.id))}
+                className={`h-9 rounded-lg border flex items-center justify-center active:scale-95 transition-all text-xs font-bold ${
+                  isArmed(p.id)
+                    ? 'px-3 bg-red-600 border-red-500 text-white'
+                    : 'w-9 border-red-500/30 text-red-400 hover:bg-red-500/10'
+                }`}
+                aria-label={isArmed(p.id) ? `Confirm delete promo ${p.code}` : `Delete promo ${p.code}`}
               >
-                ✕
+                {isArmed(p.id) ? 'Confirm?' : '✕'}
               </button>
             </div>
           ))
@@ -411,6 +459,7 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
                     type="number"
                     required
                     min="1"
+                    max={type === 'PERCENTAGE' ? 100 : undefined}
                     placeholder={type === 'FLAT' ? '20' : '10'}
                     value={value}
                     onChange={(e) => setValue(e.target.value)}

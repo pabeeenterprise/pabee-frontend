@@ -1,7 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import toast from 'react-hot-toast';
 import { supabase } from '../lib/supabase';
-import { useAuth } from "@clerk/react";
+import { useAuth } from '@clerk/react';
+import { useTapToConfirm } from '../utils/useTapToConfirm';
 
 type MenuItem = {
   id: string;
@@ -36,6 +37,7 @@ const CATEGORIES = ['Breakfast', 'Snacks', 'Food', 'Drinks', 'Dessert'];
 
 export default function MenuEditor({ vendorId }: { vendorId: string }) {
   const [activeTab, setActiveTab] = useState<'dishes' | 'inventory'>('dishes');
+  const { isArmed, confirm, clear: clearDeleteConfirm } = useTapToConfirm(3000);
 
   // Dish States
   const [items, setItems] = useState<MenuItem[]>([]);
@@ -79,8 +81,13 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
   const [recipeIngredients, setRecipeIngredients] = useState<RecipeIngredient[]>([]);
   const [isSavingRecipe, setIsSavingRecipe] = useState(false);
 
-  const API_URL = import.meta.env.VITE_API_URL;
+  const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
   const { getToken } = useAuth();
+
+  const closeDishModal = () => {
+    setShowDishModal(false);
+    clearDeleteConfirm();
+  };
 
   // 1. Fetch Dishes
   const fetchMenu = async () => {
@@ -139,8 +146,8 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
     return () => clearInterval(interval);
   }, [vendorId]);
 
-  // Open Add Dish Form
   const openAddDish = () => {
+    clearDeleteConfirm();
     setEditingItem(null);
     setDishName('');
     setDishCategory('Food');
@@ -156,8 +163,8 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
     setShowDishModal(true);
   };
 
-  // Open Edit Dish Form
   const openEditDish = (item: MenuItem) => {
+    clearDeleteConfirm();
     setEditingItem(item);
     setDishName(item.name);
     setDishCategory(item.category || 'Food');
@@ -173,7 +180,6 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
     setShowDishModal(true);
   };
 
-  // Dynamically extract and title-case unique categories to prevent duplicate headers
   const dynamicCategories = useMemo(() => {
     const unique = new Set<string>();
     items.forEach((it) => {
@@ -184,14 +190,13 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
     return Array.from(unique);
   }, [items]);
 
-// Ensure the modal offers default categories plus any existing custom ones (like "Non-veg")
-const modalCategories = useMemo(() => {
-  const set = new Set([...CATEGORIES, ...dynamicCategories]);
-  if (dishCategory && dishCategory.trim()) {
-    set.add(dishCategory.trim());
-  }
-  return Array.from(set);
-}, [dynamicCategories, dishCategory]);
+  const modalCategories = useMemo(() => {
+    const set = new Set([...CATEGORIES, ...dynamicCategories]);
+    if (dishCategory && dishCategory.trim()) {
+      set.add(dishCategory.trim());
+    }
+    return Array.from(set);
+  }, [dynamicCategories, dishCategory]);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -263,7 +268,7 @@ const modalCategories = useMemo(() => {
       if (!res.ok) throw new Error('Database sync failed');
 
       toast.success(editingItem ? 'Dish updated!' : 'New dish added!');
-      setShowDishModal(false);
+      closeDishModal();
       fetchMenu();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error saving dish';
@@ -304,10 +309,8 @@ const modalCategories = useMemo(() => {
     }
   };
 
-  // Delete Dish
+  // Delete Dish (triggered via two-tap confirmation)
   const handleDeleteDish = async (itemId: string) => {
-    if (!window.confirm('Are you sure you want to delete this dish?')) return;
-
     try {
       const token = await getToken();
       const res = await fetch(`${API_URL}/api/vendors/${vendorId}/menu/${itemId}`, {
@@ -318,7 +321,9 @@ const modalCategories = useMemo(() => {
       if (res.ok) {
         toast.success('Dish deleted');
         setItems((prev) => prev.filter((i) => i.id !== itemId));
-        setShowDishModal(false);
+        closeDishModal();
+      } else {
+        toast.error('Failed to delete dish');
       }
     } catch {
       toast.error('Failed to delete dish');
@@ -473,11 +478,11 @@ const modalCategories = useMemo(() => {
 
   return (
     <div className="max-w-4xl mx-auto text-[#F5F0E8] font-sans pb-28 md:pb-12">
-      
-      {/* 1. Prototype Top Pill Segment (`.seg`) */}
+      {/* 1. Top Pill Segment */}
       <div className="flex justify-between items-center flex-wrap gap-3 pb-3 border-b border-[#3A352E]">
         <div className="inline-flex border border-[#3A352E] rounded-full overflow-hidden bg-[#1C1A18] p-0.5">
           <button
+            type="button"
             onClick={() => setActiveTab('dishes')}
             className={`min-h-[40px] px-5 rounded-full text-sm font-semibold transition-colors ${
               activeTab === 'dishes'
@@ -489,6 +494,7 @@ const modalCategories = useMemo(() => {
           </button>
 
           <button
+            type="button"
             onClick={() => setActiveTab('inventory')}
             className={`min-h-[40px] px-5 rounded-full text-sm font-semibold flex items-center gap-2 transition-colors ${
               activeTab === 'inventory'
@@ -503,9 +509,9 @@ const modalCategories = useMemo(() => {
           </button>
         </div>
 
-        {/* Action Button */}
         {activeTab === 'dishes' ? (
           <button
+            type="button"
             onClick={openAddDish}
             className="min-h-[44px] px-5 rounded-full bg-[#F5F0E8] text-[#121110] font-semibold text-sm hover:opacity-90 active:scale-95 transition-all shadow-sm"
           >
@@ -513,6 +519,7 @@ const modalCategories = useMemo(() => {
           </button>
         ) : (
           <button
+            type="button"
             onClick={() => setShowAddRawModal(true)}
             className="min-h-[44px] px-5 rounded-full bg-[#F5F0E8] text-[#121110] font-semibold text-sm hover:opacity-90 active:scale-95 transition-all shadow-sm"
           >
@@ -521,14 +528,12 @@ const modalCategories = useMemo(() => {
         )}
       </div>
 
-      {/* ============================================================== */}
-      {/* TAB 1: DISHES (Prototype .mrow List)                           */}
-      {/* ============================================================== */}
+      {/* TAB 1: DISHES */}
       {activeTab === 'dishes' && (
         <div className="mt-4">
           {items.length === 0 ? (
             <div className="p-12 text-center text-[#9A9184] text-sm">
-              No dishes on the menu yet. Tap &quot;+ Add a dish&quot; to begin.
+              No dishes on the menu yet. Tap "+ Add a dish" to begin.
             </div>
           ) : (
             dynamicCategories.map((cat) => {
@@ -539,19 +544,16 @@ const modalCategories = useMemo(() => {
 
               return (
                 <div key={cat} className="mb-6">
-                  {/* Category Header */}
                   <div className="text-xs font-bold uppercase tracking-wider text-[#9A9184] px-4 py-2 bg-[#1C1A18] border-y border-[#3A352E]">
                     {cat} · {categoryItems.length}
                   </div>
 
-                  {/* Dish Rows */}
                   <div className="divide-y divide-[#3A352E]">
                     {categoryItems.map((item) => (
                       <div
                         key={item.id}
                         className="grid grid-cols-[16px_1fr_auto] gap-3 items-center min-h-[64px] px-4 py-2 hover:bg-[#1C1A18]/50 transition-colors"
                       >
-                        {/* Veg / Non-Veg Mark */}
                         <span
                           role="img"
                           aria-label={item.veg ? 'Veg' : 'Non-veg'}
@@ -568,8 +570,8 @@ const modalCategories = useMemo(() => {
                           />
                         </span>
 
-                        {/* Dish Details */}
                         <button
+                          type="button"
                           onClick={() => openEditDish(item)}
                           className="block w-full text-left min-h-[52px] py-1 truncate"
                         >
@@ -591,9 +593,9 @@ const modalCategories = useMemo(() => {
                           </span>
                         </button>
 
-                        {/* Actions: Recipe + Toggle Switch */}
                         <div className="flex items-center gap-3 shrink-0">
                           <button
+                            type="button"
                             onClick={() => openRecipeModal(item)}
                             className="min-h-[36px] px-3 rounded-full border border-[#3A352E] bg-[#1C1A18] text-xs font-semibold text-[#C7BFB2] hover:text-white transition-colors"
                           >
@@ -601,6 +603,7 @@ const modalCategories = useMemo(() => {
                           </button>
 
                           <button
+                            type="button"
                             onClick={() => toggleAvailable(item)}
                             aria-pressed={item.available}
                             aria-label={`Toggle availability for ${item.name}`}
@@ -629,14 +632,12 @@ const modalCategories = useMemo(() => {
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* TAB 2: PANTRY STOCK (Prototype `.ing` Rows & Low Alerts)       */}
-      {/* ============================================================== */}
+      {/* TAB 2: PANTRY STOCK */}
       {activeTab === 'inventory' && (
         <div className="mt-4">
           {rawItems.length === 0 ? (
             <div className="p-12 text-center text-[#9A9184] text-sm">
-              No raw ingredients tracked. Tap &quot;+ Add raw item&quot; to register milk, bread, or tea.
+              No raw ingredients tracked. Tap "+ Add raw item" to register milk, bread, or tea.
             </div>
           ) : (
             <div className="divide-y divide-[#3A352E] border-t border-[#3A352E]">
@@ -675,6 +676,7 @@ const modalCategories = useMemo(() => {
                       </div>
 
                       <button
+                        type="button"
                         onClick={() => {
                           setRefillItem(item);
                           setRefillQty('');
@@ -693,12 +695,10 @@ const modalCategories = useMemo(() => {
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* 🌟 PROTOTYPE BOTTOM SHEET: ADD / EDIT DISH (`.sheet`)          */}
-      {/* ============================================================== */}
+      {/* BOTTOM SHEET: ADD / EDIT DISH */}
       {showDishModal && (
         <div
-          onClick={() => setShowDishModal(false)}
+          onClick={closeDishModal}
           className="fixed inset-0 bg-black/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in duration-150"
         >
           <div
@@ -713,7 +713,7 @@ const modalCategories = useMemo(() => {
               </h3>
               <button
                 type="button"
-                onClick={() => setShowDishModal(false)}
+                onClick={closeDishModal}
                 className="w-8 h-8 rounded-full bg-[#26231F] text-[#9A9184] hover:text-white flex items-center justify-center font-bold"
               >
                 ✕
@@ -721,7 +721,6 @@ const modalCategories = useMemo(() => {
             </div>
 
             <form onSubmit={handleSaveDish} className="space-y-4">
-              {/* Dish Name */}
               <div>
                 <label className="block text-xs font-semibold text-[#C7BFB2] mb-1.5">
                   Dish name *
@@ -736,7 +735,6 @@ const modalCategories = useMemo(() => {
                 />
               </div>
 
-              {/* Price & Prep */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-[#C7BFB2] mb-1.5">
@@ -766,7 +764,6 @@ const modalCategories = useMemo(() => {
                 </div>
               </div>
 
-              {/* Dietary Picker (`.vegpick`) */}
               <div>
                 <span className="block text-xs font-semibold text-[#C7BFB2] mb-1.5">
                   Dietary type
@@ -804,7 +801,6 @@ const modalCategories = useMemo(() => {
                 </div>
               </div>
 
-              {/* Category Chips */}
               <div>
                 <span className="block text-xs font-semibold text-[#C7BFB2] mb-1.5">Category</span>
                 <div className="flex gap-2 flex-wrap">
@@ -825,7 +821,6 @@ const modalCategories = useMemo(() => {
                 </div>
               </div>
 
-              {/* Description */}
               <div>
                 <label className="block text-xs font-semibold text-[#C7BFB2] mb-1.5">
                   Description
@@ -839,7 +834,6 @@ const modalCategories = useMemo(() => {
                 />
               </div>
 
-              {/* Photo Upload */}
               <div>
                 <label className="block text-xs font-semibold text-[#C7BFB2] mb-1.5">
                   Dish photo
@@ -852,7 +846,6 @@ const modalCategories = useMemo(() => {
                 />
               </div>
 
-              {/* Expandable Options Toggle */}
               {!showMoreOptions ? (
                 <button
                   type="button"
@@ -892,7 +885,6 @@ const modalCategories = useMemo(() => {
                 </div>
               )}
 
-              {/* Actions */}
               <div className="pt-3 border-t border-[#3A352E] flex gap-2">
                 <button
                   type="submit"
@@ -911,10 +903,14 @@ const modalCategories = useMemo(() => {
                 {editingItem && (
                   <button
                     type="button"
-                    onClick={() => handleDeleteDish(editingItem.id)}
-                    className="px-4 h-[52px] rounded-xl border border-red-500/40 text-red-400 font-semibold text-sm hover:bg-red-950/20 active:scale-95 transition-all"
+                    onClick={() => confirm(editingItem.id, () => handleDeleteDish(editingItem.id))}
+                    className={`px-4 h-[52px] rounded-xl font-semibold text-sm active:scale-95 transition-all ${
+                      isArmed(editingItem.id)
+                        ? 'bg-red-600 border border-red-500 text-white'
+                        : 'border border-red-500/40 text-red-400 hover:bg-red-950/20'
+                    }`}
                   >
-                    Delete
+                    {isArmed(editingItem.id) ? 'Confirm?' : 'Delete'}
                   </button>
                 )}
               </div>
@@ -923,9 +919,7 @@ const modalCategories = useMemo(() => {
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* 🌟 PROTOTYPE BOTTOM SHEET: ADD RAW INGREDIENT                  */}
-      {/* ============================================================== */}
+      {/* BOTTOM SHEET: ADD RAW INGREDIENT */}
       {showAddRawModal && (
         <div
           onClick={() => setShowAddRawModal(false)}
@@ -1035,9 +1029,7 @@ const modalCategories = useMemo(() => {
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* 🌟 PROTOTYPE BOTTOM SHEET: REFILL INVENTORY                    */}
-      {/* ============================================================== */}
+      {/* BOTTOM SHEET: REFILL INVENTORY */}
       {refillItem && (
         <div
           onClick={() => setRefillItem(null)}
@@ -1089,7 +1081,7 @@ const modalCategories = useMemo(() => {
                   className="w-full h-12 rounded-lg border border-[#3A352E] bg-[#26231F] px-3.5 text-base text-white outline-none focus:border-[#E5B35C]"
                 />
                 <span className="text-[11px] text-[#9A9184] mt-1 block">
-                  Automatically logs to your Daily P&amp;L Ledger.
+                  Automatically logs to your Daily P&L Ledger.
                 </span>
               </div>
 
@@ -1105,9 +1097,7 @@ const modalCategories = useMemo(() => {
         </div>
       )}
 
-      {/* ============================================================== */}
-      {/* 🌟 PROTOTYPE BOTTOM SHEET: RECIPE BUILDER                     */}
-      {/* ============================================================== */}
+      {/* BOTTOM SHEET: RECIPE BUILDER */}
       {recipeDish && (
         <div
           onClick={() => setRecipeDish(null)}
@@ -1138,7 +1128,7 @@ const modalCategories = useMemo(() => {
             <div className="space-y-2.5 max-h-60 overflow-y-auto no-scrollbar pr-1">
               {recipeIngredients.length === 0 ? (
                 <p className="text-xs text-[#9A9184] text-center py-4">
-                  No ingredients linked yet. This dish won&apos;t decrement pantry stock.
+                  No ingredients linked yet. This dish won't decrement pantry stock.
                 </p>
               ) : (
                 recipeIngredients.map((row, idx) => {

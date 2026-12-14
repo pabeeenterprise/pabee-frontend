@@ -13,6 +13,7 @@ interface Order {
   id: string;
   total: number;
   paymentMode: string;
+  kitchenStatus?: string;
   items: OrderItem[];
   createdAt?: string | Date;
   created_at?: string | Date;
@@ -54,6 +55,7 @@ export default function Overview({ vendorId }: { vendorId: string }) {
     const saved = localStorage.getItem(`pabee_float_${vendorId}`);
     return saved ? Number(saved) : 800;
   });
+  const floatSyncingRef = useRef(false);
 
   // Cash In/Out Modal
   const [isCashModalOpen, setIsCashModalOpen] = useState(false);
@@ -83,20 +85,29 @@ export default function Overview({ vendorId }: { vendorId: string }) {
     try {
       const token = await getToken();
       const headers = { Authorization: `Bearer ${token}` };
-
-      const [salesRes, profitRes] = await Promise.all([
-        fetch(`${API_URL}/api/vendors/${vendorId}/sales`, { headers, cache: 'no-store' }),
+  
+      const [salesRes, profitRes, floatRes] = await Promise.allSettled([
+        fetch(`${API_URL}/api/vendors/${vendorId}/sales?days=2`, { headers, cache: 'no-store' }),
         fetch(`${API_URL}/api/vendors/${vendorId}/profit/today`, { headers, cache: 'no-store' }),
+        fetch(`${API_URL}/api/vendors/${vendorId}/float`, { headers, cache: 'no-store' }),
       ]);
-
-      if (salesRes.ok) {
-        const salesData = await salesRes.json();
+  
+      if (salesRes.status === 'fulfilled' && salesRes.value.ok) {
+        const salesData = await salesRes.value.json();
         setOrders(Array.isArray(salesData) ? salesData : salesData.orders || []);
       }
-
-      if (profitRes.ok) {
-        const profitData = await profitRes.json();
+  
+      if (profitRes.status === 'fulfilled' && profitRes.value.ok) {
+        const profitData = await profitRes.value.json();
         setExpenses(profitData.expensesList || []);
+      }
+  
+      if (floatRes.status === 'fulfilled' && floatRes.value.ok && !floatSyncingRef.current) {
+        const floatData = await floatRes.value.json();
+        if (typeof floatData.amount === 'number' && Number.isFinite(floatData.amount)) {
+          setFloatAmount(floatData.amount);
+          localStorage.setItem(`pabee_float_${vendorId}`, String(floatData.amount));
+        }
       }
     } catch (err) {
       console.error('Failed to load ledger', err);
@@ -117,6 +128,8 @@ export default function Overview({ vendorId }: { vendorId: string }) {
     const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
 
     const todaysOrders = orders.filter((o) => {
+      const status = String(o.kitchenStatus || '').toLowerCase();
+      if (status === 'cancelled' || status === 'rejected') return false;
       const d = o.createdAt || o.created_at;
       return d ? new Date(d).getTime() >= startOfToday : false;
     });
@@ -192,10 +205,30 @@ export default function Overview({ vendorId }: { vendorId: string }) {
   }, []);
 
   // Quick Float Updates
+  const saveFloatToServer = async (nextAmount: number) => {
+    floatSyncingRef.current = true;
+    localStorage.setItem(`pabee_float_${vendorId}`, String(nextAmount));
+    try {
+      const token = await getToken();
+      await fetch(`${API_URL}/api/vendors/${vendorId}/float`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ amount: nextAmount }),
+      });
+    } catch {
+      // localStorage already updated as device fallback
+    } finally {
+      floatSyncingRef.current = false;
+    }
+  };
+  
   const handleUpdateFloat = (delta: number) => {
     const updated = Math.max(0, floatAmount + delta);
     setFloatAmount(updated);
-    localStorage.setItem(`pabee_float_${vendorId}`, updated.toString());
+    saveFloatToServer(updated);
   };
 
   // Add / Spend Cash Handler
@@ -647,6 +680,12 @@ export default function Overview({ vendorId }: { vendorId: string }) {
               <span>Cash orders collected</span>
               <span className="tabular-nums">+₹{ledger.cash}</span>
             </div>
+            {ledger.added > 0 && (
+            <div className="flex justify-between py-2">
+              <span>Added to galla</span>
+              <span className="tabular-nums text-[#5CC97B]">+₹{ledger.added}</span>
+            </div>
+            )}
             <div className="flex justify-between py-2">
               <span>Paid from galla</span>
               <span className="tabular-nums text-[#FF6B5E]">−₹{ledger.spent}</span>
@@ -734,7 +773,9 @@ export default function Overview({ vendorId }: { vendorId: string }) {
           <div className="pt-2">
             <button
               onClick={() => {
-                localStorage.setItem(`pabee_float_${vendorId}`, keepInDrawer.toString());
+                const nextFloat = Math.min(keepInDrawer, countedTotal);
+                setFloatAmount(nextFloat);
+                saveFloatToServer(nextFloat);
                 setPhase('closed');
                 toast.success('Day closed successfully!');
               }}

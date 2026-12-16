@@ -541,6 +541,19 @@ export default function Checkout({
           throw new Error(initData.error || 'Failed to start payment');
         }
 
+        // Persist draft immediately so a killed mobile tab recovers the paid token on reopen
+     localStorage.setItem('activeOrderId', initData.orderId);
+     localStorage.removeItem('activeOrderToken');
+     localStorage.setItem('activeOrderStatus', 'awaiting_payment');
+
+     const clearDraftTracking = () => {
+       if (localStorage.getItem('activeOrderId') === initData.orderId) {
+         localStorage.removeItem('activeOrderId');
+         localStorage.removeItem('activeOrderToken');
+         localStorage.removeItem('activeOrderStatus');
+       }
+     };
+
         const finalizeToTracker = (
           orderId: string,
           tokenNumber: string,
@@ -634,6 +647,7 @@ export default function Checkout({
           },
           modal: {
             ondismiss: () => {
+              clearDraftTracking();
               submittingRef.current = false;
               setIsSubmitting(false);
             },
@@ -650,6 +664,7 @@ export default function Checkout({
 
         const rzp = new window.Razorpay(options);
         rzp.on('payment.failed', () => {
+          clearDraftTracking();
           toast.error('Payment cancelled or rejected');
           submittingRef.current = false;
           setIsSubmitting(false);

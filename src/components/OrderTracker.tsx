@@ -303,17 +303,17 @@ export default function OrderTracker({
            Nothing was sent to the kitchen. If money was debited, Razorpay auto-refunds it within 5–7 days.
          </p>
          <button
-           type="button"
-           onClick={() => {
-             localStorage.removeItem('activeOrderId');
-             localStorage.removeItem('activeOrderToken');
-             localStorage.removeItem('activeOrderStatus');
-             onBackToMenu();
-           }}
-           className="w-full h-11 rounded-xl bg-[#991B1B] text-white text-sm font-bold active:scale-[0.98] transition-transform"
-         >
-           Back to menu & try again
-         </button>
+              type="button"
+              onClick={() => {
+                localStorage.removeItem('activeOrderId');
+                localStorage.removeItem('activeOrderToken');
+                localStorage.removeItem('activeOrderStatus');
+                onBackToMenu();
+              }}
+              className="mt-2 inline-block text-xs font-semibold text-[#92400E] underline"
+            >
+              Didn't complete payment? Back to menu
+            </button>
        </section>
      ) : isRazorpayPending ? (
        <section className="rounded-2xl border-[1.5px] border-[#E5A93B] bg-[#FFFBEB] px-6 py-10 text-center mb-6 space-y-3">

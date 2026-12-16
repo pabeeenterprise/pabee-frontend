@@ -510,11 +510,20 @@ export default function Checkout({
         const isLoaded = await loadRazorpayScript();
         if (!isLoaded) throw new Error('Razorpay failed to load');
 
-        const orderRes = await fetch(`${API_URL}/api/checkout/razorpay`, {
+        const finalCustomerName = cookNote.trim()
+          ? `${customerName.trim()} [Note: ${cookNote.trim()}]`
+          : customerName.trim();
+
+        const initRes = await fetch(`${API_URL}/api/checkout/razorpay/init`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             vendorId,
+            tableId: packIt
+              ? `${tableId && tableId !== 'Counter' && tableId !== 'Table-Unknown' ? `${tableId} · ` : ''}Parcel`
+              : tableId || 'Counter',
+            customerName: finalCustomerName,
+            customerPhone: requirePhone ? cleanPhone : cleanPhone || '0000000000',
             items: buildOrderItemsPayload(),
             promoCode: appliedPromoCode || undefined,
             packIt,
@@ -526,28 +535,102 @@ export default function Checkout({
               : {}),
           }),
         });
-        const orderData = await orderRes.json();
-        if (!orderRes.ok || orderData.error) {
-          throw new Error(orderData.error || 'Failed to start payment');
+
+        const initData = await initRes.json();
+        if (!initRes.ok || initData.error) {
+          throw new Error(initData.error || 'Failed to start payment');
         }
 
+        const finalizeToTracker = (
+          orderId: string,
+          tokenNumber: string,
+          verifiedTotal: number,
+          confirmedNow: boolean
+        ) => {
+          if (customerName.trim()) {
+            localStorage.setItem('ou_customer_name', customerName.trim());
+          }
+          if (cleanPhone.length === 10) {
+            localStorage.setItem('ou_customer_phone', cleanPhone);
+          }
+
+          const completedOrder = {
+            id: orderId,
+            vendorId,
+            date: new Date().toISOString(),
+            summary: cart.map((c) => `${c.qty}x ${c.name}`).join(' • '),
+            total: verifiedTotal,
+            rawItems: cart,
+          };
+          const existingHistory = JSON.parse(localStorage.getItem('pabee_order_history') || '[]');
+          localStorage.setItem(
+            'pabee_order_history',
+            JSON.stringify([completedOrder, ...existingHistory].slice(0, 5))
+          );
+
+          localStorage.setItem('activeOrderId', orderId);
+          if (tokenNumber && tokenNumber !== '0') {
+            localStorage.setItem('activeOrderToken', tokenNumber);
+          } else {
+            localStorage.removeItem('activeOrderToken');
+          }
+          localStorage.setItem('activeOrderStatus', confirmedNow ? 'pending' : 'awaiting_payment');
+
+          clearCart();
+          sessionStorage.removeItem('ou_checkin_reorder');
+          setCheckinContext(null);
+          submittingRef.current = false;
+          setIsSubmitting(false);
+
+          toast.success(
+            confirmedNow
+              ? `Payment verified! Order #${tokenNumber} sent to kitchen`
+              : 'Payment submitted — confirming with Razorpay…'
+          );
+
+          if (onOrderPlaced) {
+            onOrderPlaced(orderId, vendorName);
+          } else {
+            onBack();
+          }
+        };
+
         const options = {
-          key: vendorPayment?.razorpayKeyId,
-          amount: orderData.amount,
-          currency: orderData.currency || 'INR',
+          key: initData.keyId || vendorPayment?.razorpayKeyId,
+          amount: initData.amount,
+          currency: initData.currency || 'INR',
           name: vendorName || 'OrderUstaad',
           description: `Order for ${customerName.trim()}`,
-          order_id: orderData.id,
+          order_id: initData.razorpayOrderId,
           handler: async function (response: {
             razorpay_order_id: string;
             razorpay_payment_id: string;
             razorpay_signature: string;
           }) {
-            await saveFinalOrderToDatabase('RAZORPAY', {
-              razorpayOrderId: response.razorpay_order_id,
-              razorpayPaymentId: response.razorpay_payment_id,
-              razorpaySignature: response.razorpay_signature,
-            });
+            try {
+              const verifyRes = await fetch(`${API_URL}/api/orders/${initData.orderId}/verify-razorpay`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  razorpayOrderId: response.razorpay_order_id,
+                  razorpayPaymentId: response.razorpay_payment_id,
+                  razorpaySignature: response.razorpay_signature,
+                }),
+              });
+              const verifyData = await verifyRes.json();
+              if (verifyRes.ok && verifyData.paymentStatus === 'PAID') {
+                finalizeToTracker(
+                  initData.orderId,
+                  String(verifyData.tokenNumber || ''),
+                  typeof verifyData.total === 'number' ? verifyData.total : initData.verifiedTotal,
+                  true
+                );
+                return;
+              }
+            } catch {
+              // Fall through to tracker: webhook + server reconcile will confirm automatically
+            }
+            finalizeToTracker(initData.orderId, '', initData.verifiedTotal, false);
           },
           modal: {
             ondismiss: () => {

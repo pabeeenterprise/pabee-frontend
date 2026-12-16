@@ -135,7 +135,7 @@ export default function OrderTracker({
 
         setData({ ...json, kitchenStatus: nextStatus });
         localStorage.setItem('activeOrderStatus', nextStatus);
-        if (json.token !== undefined && json.token !== null) {
+        if (json.token !== undefined && json.token !== null && Number(json.token) > 0) {
           localStorage.setItem('activeOrderToken', String(json.token));
         }
       } catch {
@@ -256,6 +256,13 @@ export default function OrderTracker({
   const normalizedMode = String(data.paymentMode || '').toUpperCase();
   const isPaid = String(data.paymentStatus || '').toUpperCase() === 'PAID';
   const isStaticUpiUnpaid = normalizedMode === 'UPI' && !isPaid;
+  const normalizedPayStatus = String(data.paymentStatus || '').toUpperCase();
+  const isPaymentFailed = normalizedPayStatus === 'FAILED' || status === 'expired';
+  const isRazorpayPending =
+  (normalizedMode === 'RAZORPAY' || normalizedMode === 'ONLINE') &&
+  !isPaid &&
+  !isPaymentFailed &&
+  !isCancelled;
 
   const step1Label = isPaid ? 'Paid' : isStaticUpiUnpaid ? 'Unpaid' : 'Placed';
 
@@ -289,7 +296,34 @@ export default function OrderTracker({
         </header>
 
         {/* HERO AREA: Ready Green Card OR Cancelled Card OR Circular Token Progress Ring */}
-        {isReady ? (
+        {isPaymentFailed ? (
+       <section className="rounded-2xl bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] px-6 py-8 text-center mb-6 space-y-3">
+         <h2 className="text-2xl font-extrabold">Payment failed</h2>
+         <p className="text-sm text-[#B91C1C]">
+           Nothing was sent to the kitchen. If money was debited, Razorpay auto-refunds it within 5–7 days.
+         </p>
+         <button
+           type="button"
+           onClick={() => {
+             localStorage.removeItem('activeOrderId');
+             localStorage.removeItem('activeOrderToken');
+             localStorage.removeItem('activeOrderStatus');
+             onBackToMenu();
+           }}
+           className="w-full h-11 rounded-xl bg-[#991B1B] text-white text-sm font-bold active:scale-[0.98] transition-transform"
+         >
+           Back to menu & try again
+         </button>
+       </section>
+     ) : isRazorpayPending ? (
+       <section className="rounded-2xl border-[1.5px] border-[#E5A93B] bg-[#FFFBEB] px-6 py-10 text-center mb-6 space-y-3">
+         <div className="w-10 h-10 border-4 border-[#FDE68A] border-t-[#D97706] rounded-full animate-spin mx-auto" />
+         <h2 className="text-xl font-extrabold text-[#111827]">Confirming your payment…</h2>
+         <p className="text-xs text-[#78591E] leading-relaxed">
+           Waiting for confirmation from Razorpay. Keep this screen open — your kitchen token will appear automatically.
+         </p>
+       </section>
+     ) : isReady ? (
           <section className="rounded-2xl bg-[#108A48] text-white px-6 py-10 text-center shadow-sm mb-6">
             <div className="w-10 h-10 mx-auto mb-3 grid place-items-center">
               <svg
@@ -427,7 +461,7 @@ export default function OrderTracker({
         )}
 
         {/* 3-Step Horizontal Stepper (Paid/Placed/Unpaid -> Making -> Ready) */}
-        {!isCancelled && (
+        {!isCancelled && !isRazorpayPending && !isPaymentFailed && (
           <section className="border-t border-[#E5E7EB] pt-5 pb-4">
             <div className="relative flex items-start justify-between px-4">
               <div className="absolute left-12 right-12 top-5 h-[2px] bg-[#E5E7EB]" />
@@ -610,7 +644,7 @@ export default function OrderTracker({
         </section>
 
         {/* BIG ALERT CARD (States 1, 2, 3 + iOS/Unsupported Fallback) */}
-        {!isReady && !isCancelled && (
+        {!isReady && !isCancelled && !isRazorpayPending && !isPaymentFailed && (
           <section className="mb-4">
             {alertState === 'off' && (
               <div className="rounded-2xl border-[1.5px] border-[#E5A93B] bg-[#FFFBEB] p-4 flex items-center gap-3.5">

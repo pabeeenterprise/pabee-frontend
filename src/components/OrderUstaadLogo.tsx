@@ -14,11 +14,11 @@ interface OrderUstaadLogoProps {
     const isThermal = variant === 'thermal';
     const isDark = variant === 'dark';
   
-    const receiptFill = isThermal ? 'none' : isDark ? '#eba93a' : '#14291d';
+    const receiptFill = isThermal ? 'none' : isDark ? '#E5B35C' : '#121110';
     const receiptStroke = isThermal ? '#000000' : 'none';
-    const glyphColor = isThermal ? '#000000' : isDark ? '#14291d' : '#eba93a';
-    const orderTextColor = isThermal ? '#000000' : isDark ? '#f6f1e4' : '#14291d';
-    const ustaadTextColor = isThermal ? '#000000' : '#eba93a';
+    const glyphColor = isThermal ? '#000000' : isDark ? '#1A1206' : '#E5B35C';
+    const orderTextColor = isThermal ? '#000000' : isDark ? '#F5F0E8' : '#121110';
+    const ustaadTextColor = isThermal ? '#000000' : isDark ? '#E5B35C' : '#9A6410';
   
     return (
       <span className="inline-flex items-center gap-2.5 select-none">

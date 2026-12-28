@@ -1,3 +1,9 @@
+/* finalX (UX-05): one typeface for website + app, served from /fonts (no Google Fonts call) */
+@font-face { font-family: 'Plus Jakarta Sans'; font-weight: 400; font-style: normal; font-display: swap; src: url('/fonts/pjs-400.woff2') format('woff2'); }
+@font-face { font-family: 'Plus Jakarta Sans'; font-weight: 500; font-style: normal; font-display: swap; src: url('/fonts/pjs-500.woff2') format('woff2'); }
+@font-face { font-family: 'Plus Jakarta Sans'; font-weight: 600 700; font-style: normal; font-display: swap; src: url('/fonts/pjs-700.woff2') format('woff2'); }
+@font-face { font-family: 'Plus Jakarta Sans'; font-weight: 800 900; font-style: normal; font-display: swap; src: url('/fonts/pjs-800.woff2') format('woff2'); }
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -6,7 +12,7 @@
   :root {
     background: #f7f8fa;
     color: #1d252d;
-    font-family: Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-family: 'Plus Jakarta Sans', Inter, ui-sans-serif, system-ui, -apple-system, sans-serif;
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
@@ -108,3 +114,14 @@
   [data-vendor-theme="light"] .text-\[\#7FB0F0\] {
     color: #1D4ED8 !important;
   }
+
+/* finalX (OU-12, OU-45): fixed action bars must sit ABOVE the phone bottom nav, never under it. */
+.ou-bottom-nav {
+  height: calc(4rem + env(safe-area-inset-bottom, 0px));
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+@media (max-width: 767px) {
+  .ou-above-nav {
+    bottom: calc(4rem + env(safe-area-inset-bottom, 0px)) !important;
+  }
+}

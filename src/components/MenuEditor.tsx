@@ -1,5 +1,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import toast from 'react-hot-toast';
+import MenuImport from './MenuImport';
+import { soldOutKey } from './MoneyYlist';
+import { flagOn, logAction, readJSON, writeJSON } from '../utils/ylistCore';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '@clerk/react';
 import { useTapToConfirm } from '../utils/useTapToConfirm';
@@ -17,6 +20,9 @@ type MenuItem = {
   costPrice?: number;
   remarks?: string;
   badgeLabel?: string;
+  code?: string;
+  station?: string;
+  voiceAliases?: string[];
 };
 
 type InventoryItem = {
@@ -56,6 +62,13 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
   const [dishCostPrice, setDishCostPrice] = useState('');
   const [dishRemarks, setDishRemarks] = useState('');
   const [dishBadgeLabel, setDishBadgeLabel] = useState('');
+  // finalX (Ylist #1/#7/#8): short code, kitchen station, voice names
+  const [dishCode, setDishCode] = useState('');
+  const [dishStation, setDishStation] = useState('');
+  const [dishAliases, setDishAliases] = useState('');
+  const [showImport, setShowImport] = useState(false);
+  // finalX (UX-28): the counter's empty state can open the import sheet directly
+  useEffect(() => { const on = () => { if (flagOn('menuImport')) setShowImport(true); }; window.addEventListener('ou:open-import', on); return () => window.removeEventListener('ou:open-import', on); }, []);
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [isUploadingImage, setIsUploadingImage] = useState(false);
   const [showMoreOptions, setShowMoreOptions] = useState(false);
@@ -158,6 +171,9 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
     setDishCostPrice('');
     setDishRemarks('');
     setDishBadgeLabel('');
+    setDishCode('');
+    setDishStation('');
+    setDishAliases('');
     setImageFile(null);
     setShowMoreOptions(false);
     setShowDishModal(true);
@@ -175,6 +191,9 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
     setDishCostPrice(item.costPrice ? item.costPrice.toString() : '');
     setDishRemarks(item.remarks || '');
     setDishBadgeLabel(item.badgeLabel || '');
+    setDishCode(item.code || '');
+    setDishStation(item.station || '');
+    setDishAliases((item.voiceAliases || []).join(', '));
     setImageFile(null);
     setShowMoreOptions(Boolean(item.costPrice || item.remarks || item.badgeLabel));
     setShowDishModal(true);
@@ -216,6 +235,19 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
       toast.error('Add a name and price');
       return;
     }
+    // finalX (OU-41): two dishes with the same name confuse customers, the kitchen and reports.
+    const norm = (v: string) => v.trim().toLowerCase().replace(/\s+/g, ' ');
+    const clash = items.find((it) => norm(it.name) === norm(dishName) && it.id !== editingItem?.id);
+    if (clash) {
+      toast.error(`“${clash.name}” is already on your menu. Edit that dish, or use a different name (e.g. “${dishName.trim()} (Large)”).`, { duration: 6000 });
+      return;
+    }
+
+    const codeUp = dishCode.trim().toUpperCase();
+    if (codeUp) {
+      const codeClash = items.find((it) => (it.code || '').toUpperCase() === codeUp && it.id !== editingItem?.id);
+      if (codeClash) { toast.error(`Code ${codeUp} is already used by “${codeClash.name}”`); return; }
+    }
 
     setIsSaving(true);
     let finalImageUrl = editingItem ? editingItem.imageUrl : null;
@@ -248,7 +280,13 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
         costPrice: dishCostPrice ? Number(dishCostPrice) : null,
         remarks: dishRemarks.trim() || null,
         badgeLabel: dishBadgeLabel.trim() || null,
+        code: codeUp || undefined,
+        station: dishStation || undefined,
+        voiceAliases: dishAliases.split(',').map((a) => a.trim()).filter(Boolean),
       };
+      if (editingItem && Number(dishPrice) !== editingItem.price) {
+        logAction(vendorId, 'PRICE_EDIT', { amount: Number(dishPrice), text: `${editingItem.name}: ₹${editingItem.price} → ₹${dishPrice}` });
+      }
 
       const url = editingItem
         ? `${API_URL}/api/vendors/${vendorId}/menu/${editingItem.id}`
@@ -267,6 +305,7 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
 
       if (!res.ok) throw new Error('Database sync failed');
 
+      window.dispatchEvent(new CustomEvent('ou:menu-changed'));
       toast.success(editingItem ? 'Dish updated!' : 'New dish added!');
       closeDishModal();
       fetchMenu();
@@ -302,6 +341,17 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
         throw new Error('Failed to update status');
       }
 
+      // finalX (Ylist #6): remember when it sold out, so the forecast knows demand was hidden after that
+      const so = readJSON<Record<string, string>>(soldOutKey(vendorId), {});
+      if (!updatedStatus && !so[item.id]) {
+        const t = new Date(Date.now() + 330 * 60000);
+        so[item.id] = `${String(t.getUTCHours()).padStart(2, '0')}:${String(t.getUTCMinutes()).padStart(2, '0')}`;
+        writeJSON(soldOutKey(vendorId), so);
+      } else if (updatedStatus && so[item.id]) {
+        delete so[item.id]; // back in stock: demand wasn't hidden after all
+        writeJSON(soldOutKey(vendorId), so);
+      }
+      window.dispatchEvent(new CustomEvent('ou:menu-changed'));
       toast.success(updatedStatus ? `${item.name} is In Stock` : `${item.name} marked Sold Out`);
     } catch {
       toast.error('Failed to change stock status');
@@ -319,6 +369,7 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
       });
 
       if (res.ok) {
+        logAction(vendorId, 'MENU_DELETE', { text: items.find((i) => i.id === itemId)?.name });
         toast.success('Dish deleted');
         setItems((prev) => prev.filter((i) => i.id !== itemId));
         closeDishModal();
@@ -334,6 +385,13 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
   const handleAddRawItem = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!rawName.trim()) return toast.error('Enter an ingredient name');
+    // finalX (OU-41): stock, cost and alert level can't be negative; names must be unique.
+    if ([rawStock, rawCost, rawAlert].some((v) => v !== '' && (Number(v) < 0 || !Number.isFinite(Number(v))))) {
+      return toast.error('Stock, cost and alert level must be 0 or more');
+    }
+    if (rawItems.some((r) => r.name.trim().toLowerCase() === rawName.trim().toLowerCase())) {
+      return toast.error(`“${rawName.trim()}” is already in your pantry — use Refill instead`);
+    }
     setIsSavingRaw(true);
 
     try {
@@ -379,6 +437,7 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
   const handleRefillSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!refillItem || !refillQty) return;
+    if (!(Number(refillQty) > 0)) { toast.error('Refill quantity must be more than 0'); return; }
     setIsSubmittingRefill(true);
 
     try {
@@ -510,6 +569,17 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
         </div>
 
         {activeTab === 'dishes' ? (
+          <div className="flex gap-2">
+          {flagOn('menuImport') && (
+          <button
+            type="button"
+            data-testid="open-import"
+            onClick={() => setShowImport(true)}
+            className="min-h-[44px] px-4 rounded-full border border-[#E5B35C]/60 text-[#E5B35C] font-semibold text-sm active:scale-95"
+          >
+            📷 Import
+          </button>
+          )}
           <button
             type="button"
             onClick={openAddDish}
@@ -517,6 +587,7 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
           >
             + Add a dish
           </button>
+          </div>
         ) : (
           <button
             type="button"
@@ -881,6 +952,25 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
                         className="w-full h-11 rounded-lg border border-[#3A352E] bg-[#26231F] px-3 text-sm text-white outline-none focus:border-[#E5B35C]"
                       />
                     </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="space-y-1 block">
+                        <span className="text-xs font-semibold text-[#9A9184]">Counter code</span>
+                        <input data-testid="dish-code" value={dishCode} onChange={(e) => setDishCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5))} placeholder="e.g. VP"
+                          className="w-full h-11 rounded-lg border border-[#3A352E] bg-[#26231F] px-3 text-sm text-white outline-none focus:border-[#E5B35C]" />
+                      </label>
+                      <label className="space-y-1 block">
+                        <span className="text-xs font-semibold text-[#9A9184]">Kitchen station</span>
+                        <select data-testid="dish-station" value={dishStation} onChange={(e) => setDishStation(e.target.value)}
+                          className="w-full h-11 rounded-lg border border-[#3A352E] bg-[#26231F] px-2 text-sm text-white">
+                          <option value="">Auto</option><option value="fryer">Fryer</option><option value="tawa">Tawa</option><option value="chai">Chai / drinks</option><option value="none">No cooking</option>
+                        </select>
+                      </label>
+                    </div>
+                    <label className="space-y-1 block">
+                      <span className="text-xs font-semibold text-[#9A9184]">Other names staff say (for voice billing)</span>
+                      <input value={dishAliases} onChange={(e) => setDishAliases(e.target.value)} placeholder="e.g. cutting, कटिंग"
+                        className="w-full h-11 rounded-lg border border-[#3A352E] bg-[#26231F] px-3 text-sm text-white outline-none focus:border-[#E5B35C]" />
+                    </label>
                   </div>
                 </div>
               )}
@@ -981,6 +1071,7 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
                     type="number"
                     required
                     placeholder="e.g. 50"
+                    min={0}
                     value={rawStock}
                     onChange={(e) => setRawStock(e.target.value)}
                     className="w-full h-12 rounded-lg border border-[#3A352E] bg-[#26231F] px-3.5 text-base text-[#F5F0E8] outline-none focus:border-[#E5B35C]"
@@ -996,6 +1087,7 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
                   <input
                     type="number"
                     placeholder="e.g. 250"
+                    min={0}
                     value={rawCost}
                     onChange={(e) => setRawCost(e.target.value)}
                     className="w-full h-12 rounded-lg border border-[#3A352E] bg-[#26231F] px-3.5 text-base text-[#F5F0E8] outline-none focus:border-[#E5B35C]"
@@ -1010,6 +1102,7 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
                     type="number"
                     required
                     placeholder="10"
+                    min={0}
                     value={rawAlert}
                     onChange={(e) => setRawAlert(e.target.value)}
                     className="w-full h-12 rounded-lg border border-[#3A352E] bg-[#26231F] px-3.5 text-base text-[#F5F0E8] outline-none focus:border-[#E5B35C]"
@@ -1211,6 +1304,9 @@ export default function MenuEditor({ vendorId }: { vendorId: string }) {
             </button>
           </div>
         </div>
+      )}
+      {flagOn('menuImport') && showImport && (
+        <MenuImport vendorId={vendorId} existing={items} onClose={() => setShowImport(false)} onPublished={() => { setShowImport(false); fetchMenu(); window.dispatchEvent(new CustomEvent('ou:menu-changed')); }} />
       )}
     </div>
   );

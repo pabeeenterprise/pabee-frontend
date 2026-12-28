@@ -21,7 +21,6 @@ export default function Settings({ vendorId }: { vendorId: string }) {
   const [businessType, setBusinessType] = useState('Street Stall');
   const [address, setAddress] = useState('');
   const [links, setLinks] = useState<[string, string, string]>(['', '', '']);
-
   useEffect(() => {
     const fetchProfile = async () => {
       try {
@@ -94,13 +93,12 @@ export default function Settings({ vendorId }: { vendorId: string }) {
   };
 
   if (isLoading) {
-    return <div className="p-8 text-gray-400">Loading profile...</div>;
+    return <div className="p-8 text-[#9A9184]">Loading profile...</div>;
   }
 
   return (
     <div className="p-2 sm:p-4 max-w-2xl font-sans">
       <div className="mb-6">
-        <h2 className="text-2xl font-bold text-[#E5B35C] mb-1">Stall Details</h2>
         <p className="text-xs text-[#9A9184]">
           Manage your business profile and links shown on the customer's order-ready screen.
         </p>
@@ -143,7 +141,7 @@ export default function Settings({ vendorId }: { vendorId: string }) {
             type="text"
             value={address}
             onChange={(e) => setAddress(e.target.value)}
-            placeholder="e.g. Dharampeth, Nagpur"
+            placeholder="e.g. Lohegao, Pune"
             className="w-full bg-[#121110] border border-[#3A352E] text-white rounded-lg p-3 text-sm focus:border-[#E5B35C] focus:outline-none transition-colors"
           />
         </div>
@@ -157,6 +155,7 @@ export default function Settings({ vendorId }: { vendorId: string }) {
             onChange={(e) => setBusinessType(e.target.value)}
             className="w-full bg-[#121110] border border-[#3A352E] text-white rounded-lg p-3 text-sm focus:border-[#E5B35C] focus:outline-none transition-colors cursor-pointer"
           >
+            <option value="QSR">Quick Service Restaurant (QSR)</option>
             <option value="Street Stall">Street Food Stall</option>
             <option value="Food Truck">Food Truck</option>
             <option value="Cloud Kitchen">Cloud Kitchen</option>
@@ -208,6 +207,15 @@ export default function Settings({ vendorId }: { vendorId: string }) {
               );
             })}
           </div>
+        </div>
+
+        {/* finalX (UX-19): the owner PIN and staff now live in More → Security & PINs (one place for both). */}
+        <div className="pt-5 border-t border-[#3A352E] flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-[#F5F0E8]">Owner PIN & staff</h3>
+            <p className="text-xs text-[#9A9184] mt-0.5">Moved to More → Security & PINs.</p>
+          </div>
+          <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('ou:go', { detail: { tab: 'more', sub: 'security' } }))} className="min-h-[44px] px-4 rounded-xl border border-[#E5B35C] text-[#E5B35C] font-semibold text-sm shrink-0">Open</button>
         </div>
 
         <div className="flex justify-end pt-4 border-t border-[#3A352E]">

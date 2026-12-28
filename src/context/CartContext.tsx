@@ -1,4 +1,10 @@
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
+import toast from 'react-hot-toast';
+import { LIMITS } from '../utils/validation';
+
+// finalX (OU-36): no more than LIMITS.qtyPerItemMax of one dish in one order (bulk orders go via the counter).
+const capNotice = (name: string) =>
+  toast(`Max ${LIMITS.qtyPerItemMax} × ${name} per order. For bulk orders please ask at the counter.`, { id: `cap-${name}`, icon: 'ℹ️' });
 
 export interface CartItem {
   id: string;
@@ -39,7 +45,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         .filter((e) => Number(e.qty) > 0)
         .map((e) => ({
           ...e.dish,
-          qty: Math.max(1, Math.floor(Number(e.qty))),
+          qty: Math.min(LIMITS.qtyPerItemMax, Math.max(1, Math.floor(Number(e.qty)))),
         }))
     );
   }, []);
@@ -49,7 +55,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       const existingItem = prev.find((i) => i.id === item.id);
       
       if (existingItem) {
-        // If it already exists, just increase the quantity
+        if (existingItem.qty >= LIMITS.qtyPerItemMax) { capNotice(item.name); return prev; }
         return prev.map((i) =>
           i.id === item.id ? { ...i, qty: i.qty + 1 } : i
         );
@@ -67,9 +73,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
   };
 
   const updateQty = (id: string, delta: number) => {
-    setCart((prev) => 
-      prev.map((i) => (i.id === id ? { ...i, qty: i.qty + delta } : i))
-          .filter((i) => i.qty > 0)
+    setCart((prev) =>
+      prev.map((i) => {
+        if (i.id !== id) return i;
+        const next = i.qty + delta;
+        if (next > LIMITS.qtyPerItemMax) { capNotice(i.name); return i; }
+        return { ...i, qty: next };
+      }).filter((i) => i.qty > 0)
     );
   };
 

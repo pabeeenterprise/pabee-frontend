@@ -87,7 +87,7 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
           }
 
           if (!scannedVendor) {
-            notifyInvalid('Not a valid Orderustaad table QR. Please point at the menu QR.');
+            notifyInvalid('Not a valid OrderUstaad table QR. Please point at the menu QR.');
             return;
           }
 
@@ -121,7 +121,7 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
         href="/"
         className="mb-6 text-xs font-semibold text-[#9A9184] hover:text-[#E5B35C] transition-colors"
       >
-        ← Back to Orderustaad
+        ← Back to OrderUstaad
       </a>
 
       <div className="text-center mb-6">
@@ -130,7 +130,7 @@ export default function QRScanner({ onScanSuccess }: QRScannerProps) {
             O
           </span>
           <h1 className="text-2xl font-extrabold tracking-tight text-[#F5F0E8]">
-            Orderustaad<span className="text-[#E5B35C]">.</span>
+            OrderUstaad<span className="text-[#E5B35C]">.</span>
           </h1>
         </div>
         <h2 className="text-lg font-bold">Scan Table QR</h2>

@@ -1,9 +1,12 @@
 import { useState, useEffect, useMemo } from 'react';
+import { FoodArt } from './FoodArt';
 import { useCart } from '../context/CartContext';
 import toast from 'react-hot-toast';
-import { playCustomerReadyAlert, unlockAudio } from '../utils/soundAlerts';
-import { isWebPushSupported, subscribeForOrderPush } from '../utils/webPush';
+import ActiveOrderCard from './ActiveOrderCard';
+import { getActiveOrders, type ActiveOrder } from '../utils/activeOrders';
 import { resolveUsualOrder } from '../utils/orderUsual';
+import { MyDataSheet } from './ProfilingCard';
+import { flagOn } from '../utils/ylistCore';
 
 interface MenuItem {
   id: string;
@@ -51,7 +54,7 @@ export default function CustomerMenu({
   const [vendorProfile, setVendorProfile] = useState<VendorProfile | null>(null);
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [vegOnly, setVegOnly] = useState<boolean>(false);
+  const [vegOnly, setVegOnly] = useState<boolean>(() => { try { return localStorage.getItem('ou_veg_only') === '1'; } catch { return false; } });
   const [detailItem, setDetailItem] = useState<MenuItem | null>(null);
   const [showMenuSheet, setShowMenuSheet] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
@@ -75,42 +78,24 @@ export default function CustomerMenu({
   };
   const [activePromo, setActivePromo] = useState< any | null>(null);
 
-  // 🧠 ACTIVE ORDER TRACKING STATES
-  const [activeOrderId, setActiveOrderId] = useState(localStorage.getItem('activeOrderId') || null);
-  const [activeOrderToken, setActiveOrderToken] = useState(localStorage.getItem('activeOrderToken') || null);
-  const [orderStatus, setOrderStatus] = useState(localStorage.getItem('activeOrderStatus') || 'pending');
-  const pushSupported = useMemo(() => isWebPushSupported(), []);
-  const [pushSubscribed, setPushSubscribed] = useState(() =>
-    activeOrderId ? localStorage.getItem(`pabee_push_${activeOrderId}`) === '1' : false
-  );
-  const [pushBusy, setPushBusy] = useState(false);
+  // finalX (OU-01, OU-02): every order placed from this phone is tracked, not just the last one.
+  const [showMyData, setShowMyData] = useState(false);
+  const [trackedOrders, setTrackedOrders] = useState<ActiveOrder[]>(() => getActiveOrders(vendorId));
+  useEffect(() => {
+    const refresh = () => setTrackedOrders(getActiveOrders(vendorId));
+    window.addEventListener('ou-active-orders', refresh);
+    window.addEventListener('storage', refresh);
+    return () => { window.removeEventListener('ou-active-orders', refresh); window.removeEventListener('storage', refresh); };
+  }, [vendorId]);
 
-  const handleEnableLatePush = async () => {
-    if (!activeOrderId || pushBusy || pushSubscribed) return;
-    unlockAudio();
-    setPushBusy(true);
-    try {
-      const subscription = await subscribeForOrderPush();
-      if (!subscription) {
-        toast.error('Notifications blocked — allow them in browser settings to get alerts');
-        return;
-      }
-      const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
-      const res = await fetch(`${API_URL}/api/orders/${activeOrderId}/push-subscription`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subscription }),
-      });
-      if (!res.ok) throw new Error('Failed to save notification preference');
-      localStorage.setItem(`pabee_push_${activeOrderId}`, '1');
-      setPushSubscribed(true);
-      toast.success('We will alert this phone as soon as your order is ready');
-    } catch {
-      toast.error('Could not enable phone alert right now');
-    } finally {
-      setPushBusy(false);
-    }
-  }; 
+  // finalX (OU-31): Escape closes the dish sheet and the category sheet.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setDetailItem(null); setShowMenuSheet(false); }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   // 🛡️ PREVENT CROSS-RESTAURANT CART CONTAMINATION
   useEffect(() => {
@@ -120,76 +105,6 @@ export default function CustomerMenu({
     }
     localStorage.setItem('pabee_last_vendor', vendorId);
   }, [vendorId, clearCart]);
-
-  // 🔄 5-SECOND ORDER STATUS & MENU AVAILABILITY POLLING
-  useEffect(() => {
-    if (!activeOrderId) return;
-
-    const checkStatus = async () => {
-      try {
-        const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
-        const res = await fetch(`${API_URL}/api/orders/${activeOrderId}/status`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.token) {
-            const tok = String(data.token);
-            setActiveOrderToken(tok);
-            localStorage.setItem('activeOrderToken', tok);
-          }
-          // Support both kitchenStatus and status so cancellations never desync
-          const nextStatus =
-            data.status === 'cancelled' || data.kitchenStatus === 'cancelled' || data.status === 'rejected'
-              ? 'cancelled'
-              : data.kitchenStatus || data.status;
-
-          if (nextStatus) {
-            setOrderStatus(nextStatus);
-            localStorage.setItem('activeOrderStatus', nextStatus);
-          }
-        }
-      } catch (err) {
-        console.error('Tracker polling failed');
-      }
-    };
-
-    checkStatus();
-    const interval = setInterval(checkStatus, 5000);
-
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        checkStatus();
-      }
-    };
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      clearInterval(interval);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [activeOrderId]);
-
-  // 🔔 CUSTOMER FOREGROUND READY ALERT (Web Audio chime + en-IN voice + vibration)
-  useEffect(() => {
-    if (!activeOrderId) return;
-    const ringKey = `pabee_rung_${activeOrderId}`;
-
-    if (orderStatus === 'completed' || orderStatus === 'ready') {
-      const alreadyRung = localStorage.getItem(ringKey);
-      if (!alreadyRung) {
-        localStorage.setItem(ringKey, 'true');
-        const savedName = localStorage.getItem('ou_customer_name') || undefined;
-        playCustomerReadyAlert(activeOrderToken || '', savedName);
-        if (typeof navigator !== 'undefined' && navigator.vibrate) {
-          navigator.vibrate([400, 150, 400, 150, 400]);
-        }
-        toast.success(`Order #${activeOrderToken || ''} is ready! Please collect at the counter.`, {
-          id: `order-ready-${activeOrderId}`,
-          duration: 10000,
-          icon: '🔔',
-        });
-      }
-    }
-  }, [orderStatus, activeOrderId, activeOrderToken]);
 
   // 📜 ORDER HISTORY FILTER ("Your Usual")
   useEffect(() => {
@@ -413,15 +328,13 @@ export default function CustomerMenu({
         successText: 'text-[#146C31]',
       };
 
-  const isOrderCancelled = orderStatus === 'cancelled' || orderStatus === 'rejected';
-  const isOrderDone = orderStatus === 'completed' || orderStatus === 'ready';
   const promoProgress = activePromo
     ? Math.min(100, Math.round((cartTotal / activePromo.minOrderValue) * 100))
     : 100;
 
   return (
     <div className={`min-h-screen ${themeVars.bg} ${themeVars.text1} pb-36 ${vendorProfile.fontFamily} transition-colors`}>
-      <div className="max-w-xl mx-auto">
+      <div className="max-w-xl md:max-w-4xl mx-auto">
         
         {/* 1. PROTOTYPE COMPACT BRAND HEADER (`d-head`) */}
         <header className="px-4 pt-4 pb-3">
@@ -453,7 +366,7 @@ export default function CustomerMenu({
 
           {/* Search Bar + Veg Switch (`d-search`) */}
           <div className="flex gap-2.5 items-center mt-3">
-            <label className={`flex-1 h-11 rounded-lg ${themeVars.surface2} flex items-center gap-2 px-3 ${themeVars.text3} focus-within:ring-2 focus-within:ring-[#E5B35C]`}>
+            <label className={`flex-1 min-w-0 h-11 rounded-lg ${themeVars.surface2} flex items-center gap-2 px-3 ${themeVars.text3} focus-within:ring-2 focus-within:ring-[#E5B35C]`}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                 <circle cx="11" cy="11" r="7" />
                 <path d="M20 20l-3.5-3.5" />
@@ -502,112 +415,21 @@ export default function CustomerMenu({
             </svg>
             <span>
               {activePromo
-                ? `${activePromo.type === 'FLAT' ? `₹${activePromo.value}` : `${activePromo.value}%`} off above ₹${activePromo.minOrderValue} · Use code ${activePromo.code}`
+                ? `${activePromo.type === 'FLAT' ? `₹${activePromo.value}` : `${activePromo.value}%`} off ${Number(activePromo.minOrderValue) > 0 ? `above ₹${activePromo.minOrderValue}` : 'on every order'} · Use code ${activePromo.code}`
                 : vendorProfile.offerText}
             </span>
           </div>
         )}
 
-        {/* 3. FIXED LIVE ORDER TRACKER (Pending, Preparing, Ready/Completed, Cancelled + Open Tracker Link) */}
-        {activeOrderId && (
-          <div className="px-4 mt-3">
-            <div className={`rounded-xl p-4 border ${themeVars.surface} ${themeVars.border} shadow-sm space-y-3`}>
-              <div className="flex items-center justify-between">
-                <div className="flex flex-col">
-                  <span className={`text-[11px] font-bold uppercase tracking-wider ${themeVars.text3}`}>
-                    Order Token
-                  </span>
-                  <span className="text-3xl font-extrabold leading-none mt-1" style={{ color: isOrderCancelled ? '#EF4444' : accent }}>
-                    #{activeOrderToken}
-                  </span>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="flex flex-col items-end text-right">
-                    <span className={`text-[11px] font-bold uppercase tracking-wider ${themeVars.text3}`}>
-                      Status
-                    </span>
-                    <div className="flex items-center gap-2 mt-1">
-                      <span
-                        className={`w-2.5 h-2.5 rounded-full ${
-                          isOrderCancelled
-                            ? 'bg-red-500 shadow-[0_0_8px_#ef4444]'
-                            : isOrderDone
-                            ? 'bg-green-500 shadow-[0_0_8px_#22c55e] animate-pulse'
-                            : 'bg-[#E5B35C] shadow-[0_0_8px_#E5B35C] animate-pulse'
-                        }`}
-                      />
-                      <span
-                        className={`text-sm font-bold ${
-                          isOrderCancelled ? 'text-red-500' : isOrderDone ? 'text-green-500' : ''
-                        }`}
-                      >
-                        {(orderStatus === 'pending' || orderStatus === 'received') && 'Sent to Kitchen'}
-                        {orderStatus === 'preparing' && 'Preparing on stove 🔥'}
-                        {isOrderDone && 'Ready! Collect at counter ✅'}
-                        {isOrderCancelled && 'Order Cancelled by Shop'}
-                      </span>
-                    </div>
-                  </div>
-
-                  {(isOrderDone || isOrderCancelled) && (
-                    <button
-                      onClick={() => {
-                        localStorage.removeItem('activeOrderId');
-                        localStorage.removeItem('activeOrderToken');
-                        localStorage.removeItem('activeOrderStatus');
-                        localStorage.removeItem(`pabee_push_${activeOrderId}`);
-                        setActiveOrderId(null);
-                        setPushSubscribed(false);
-                      }}
-                      aria-label="Dismiss tracker"
-                      className={`w-8 h-8 rounded-full ${themeVars.surface2} flex items-center justify-center font-bold text-base`}
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {onOpenTracker && !isOrderCancelled && (
-                <button
-                  type="button"
-                  onClick={() => onOpenTracker(activeOrderId, vendorProfile.name)}
-                  className={`w-full pt-2.5 border-t ${themeVars.border} text-xs font-bold flex items-center justify-between`}
-                  style={{ color: accent }}
-                >
-                  <span>Track live queue & alerts</span>
-                  <span>Open →</span>
-                </button>
-              )}
-
-              {pushSupported && !isOrderDone && !isOrderCancelled && (
-                <div className={`pt-2.5 border-t ${themeVars.border} flex items-center justify-between gap-2`}>
-                  {pushSubscribed ? (
-                    <span className={`text-xs font-semibold ${themeVars.successText}`}>
-                      🔔 Phone alert active — we'll ping you when ready
-                    </span>
-                  ) : (
-                    <>
-                      <span className={`text-xs ${themeVars.text2}`}>
-                        Want a ping if you lock your phone?
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleEnableLatePush}
-                        disabled={pushBusy}
-                        style={{ backgroundColor: accent, color: '#1A1206' }}
-                        className="shrink-0 px-3 py-1.5 rounded-lg text-xs font-bold active:scale-95 transition-transform disabled:opacity-50"
-                      >
-                        {pushBusy ? 'Enabling…' : '🔔 Notify me'}
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
+        {/* 3. LIVE ORDER TRACKERS — one card per order (finalX OU-01/02) */}
+        {trackedOrders.length > 0 && (
+          <div className="px-4 mt-3 space-y-2">
+            {trackedOrders.map((o) => (
+              <ActiveOrderCard key={o.id} order={o} accent={accent} themeVars={themeVars as unknown as Record<string, string>} vendorName={vendorProfile.name} onOpenTracker={onOpenTracker} />
+            ))}
           </div>
         )}
+
 
         {/* 4. STICKY CATEGORY BAR (`catbar`) */}
         {!searchQuery.trim() && (
@@ -669,9 +491,9 @@ export default function CustomerMenu({
      )}
 
         {/* 6. PROTOTYPE 2-COLUMN DISH ROWS (`dish`) */}
-        <div className="divide-y divide-[#E7DED0] dark:divide-[#3A352E]">
+        <div className="max-md:divide-y max-md:divide-[#E7DED0] max-md:dark:divide-[#3A352E] md:grid md:grid-cols-2 md:gap-3 md:px-4 md:pt-3" data-testid="dish-list">
           {displayedItems.length === 0 ? (
-            <div className={`py-12 px-4 text-center ${themeVars.text2}`}>
+            <div className={`py-12 px-4 text-center md:col-span-2 ${themeVars.text2}`}>
               {searchQuery.trim() ? (
                 <>
                   <p>No ‘{searchQuery}’ here. Try:</p>
@@ -697,12 +519,11 @@ export default function CustomerMenu({
               const cartItem = cart.find((c) => c.id === item.id);
               const qty = cartItem ? cartItem.qty : 0;
               const prepMins = parseInt(item.prep, 10);
-              const initial = (item.name || '?').trim()[0]?.toUpperCase();
 
               return (
                 <div
                   key={item.id}
-                  className="grid grid-cols-[1fr_96px] gap-3 px-4 pt-4 pb-[30px]"
+                  className={`grid grid-cols-[1fr_96px] gap-3 px-4 pt-4 pb-[30px] md:rounded-2xl md:border ${themeVars.border} md:pb-6`}
                 >
                   {/* Left Column: Marks, Title, Price, Quick/SoldOut */}
                   <div className="min-w-0">
@@ -733,7 +554,7 @@ export default function CustomerMenu({
 
                     <button
                       onClick={() => setDetailItem(item)}
-                      className="text-[17px] leading-[22px] font-semibold mt-1.5 mb-0.5 text-left block hover:underline"
+                      className="text-[17px] leading-[22px] font-semibold mt-0.5 py-2 min-h-[44px] text-left block hover:underline"
                     >
                       {item.name}
                     </button>
@@ -768,11 +589,7 @@ export default function CustomerMenu({
                         isSoldOut ? 'opacity-40 grayscale' : ''
                       }`}
                     >
-                      {item.imageUrl ? (
-                        <img src={item.imageUrl} alt={item.name} className="w-full h-full object-cover" />
-                      ) : (
-                        <span>{initial}</span>
-                      )}
+                      <FoodArt name={item.name} category={item.category} imageUrl={item.imageUrl} className="pb-5" />
                     </button>
 
                     {/* Overlapping Action Button at top: 78px */}
@@ -823,7 +640,7 @@ export default function CustomerMenu({
         <button
           onClick={() => setShowMenuSheet(true)}
           style={{ bottom: cartCount > 0 ? (showNudge ? '136px' : '92px') : '20px' }}
-          className={`fixed right-4 z-30 h-12 px-4 rounded-full font-semibold text-sm shadow-xl flex items-center gap-1.5 transition-all ${
+          className={`fixed left-1/2 -translate-x-1/2 z-30 h-12 px-4 rounded-full font-semibold text-sm shadow-xl flex items-center gap-1.5 transition-all ${
             isDark ? 'bg-[#F5F0E8] text-[#121110]' : 'bg-[#1C1A17] text-[#FFFBF5]'
           }`}
         >
@@ -900,11 +717,7 @@ export default function CustomerMenu({
               style={{ backgroundColor: getTint(detailItem.id) }}
               className="w-full h-44 rounded-xl grid place-items-center font-bold text-6xl text-[#5C554B] mb-3 overflow-hidden"
             >
-              {detailItem.imageUrl ? (
-                <img src={detailItem.imageUrl} alt={detailItem.name} className="w-full h-full object-cover" />
-              ) : (
-                <span>{(detailItem.name || '?')[0]?.toUpperCase()}</span>
-              )}
+              <FoodArt name={detailItem.name} category={detailItem.category} imageUrl={detailItem.imageUrl} size="lg" />
             </div>
 
             <h3 className="text-xl font-semibold">{detailItem.name}</h3>
@@ -966,9 +779,12 @@ export default function CustomerMenu({
                 );
               })}
             </div>
+            {flagOn('profiling') && <button type="button" data-testid="open-my-data" onClick={() => { setShowMenuSheet(false); setShowMyData(true); }}
+              className={`mt-3 w-full min-h-[44px] rounded-xl border ${themeVars.border} text-sm font-semibold`}>🔒 My data at this stall</button>}
           </div>
         </div>
       )}
+      {flagOn('profiling') && showMyData && <MyDataSheet vendorId={vendorId} shopName={vendorProfile.name || 'this stall'} onClose={() => setShowMyData(false)} />}
     </div>
   );
 }

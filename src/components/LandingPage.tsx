@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { BUSINESS_INFO } from './LegalPages';
 import OrderUstaadLogo from './OrderUstaadLogo';
+import { normalizeIndianMobile } from '../utils/validation';
+
+// finalX (OU-24): PROPOSED plan split — Gaurav to confirm features before launch.
+const PRICING = [
+  { name: 'Starter', price: 299, features: ['QR menu & ordering', 'Counter POS & kitchen screen', 'Voice alerts for new & ready orders', 'Galla / cash book & day close', 'UPI direct to your bank'] },
+  { name: 'Pro', price: 499, features: ['Everything in Starter', 'Sales analytics & Excel export', 'Offers & promo codes', 'Stock & recipe tracking', 'Table check-in reminders'] },
+];
 
 interface LandingPageProps {
   onNavigate: (path: string) => void;
@@ -16,7 +23,7 @@ const SALES_CONTACT = {
 };
 
 const LANDING_CSS = `
-.ou-lp{color-scheme:dark;--bg:#14291d;--bg2:#1a3326;--ink:#f6f1e4;--mut:#a9b8ac;--accent:#eba93a;--accent2:#f5c660;--card:#1f3a2b;--line:#2e4d3b;--dark:#0d1c13;min-height:100vh;background:var(--bg);color:var(--ink);font-family:'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.55;overflow-x:clip;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+.ou-lp{color-scheme:dark;--bg:#121110;--bg2:#1C1A18;--ink:#F5F0E8;--mut:#B3AA9C;--accent:#E5B35C;--accent2:#F2C878;--card:#1C1A18;--line:#3A352E;--dark:#0C0B0A;min-height:100vh;background:var(--bg);color:var(--ink);font-family:'Plus Jakarta Sans',system-ui,-apple-system,'Segoe UI',sans-serif;line-height:1.55;overflow-x:clip;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 .ou-lp *,.ou-lp *::before,.ou-lp *::after{box-sizing:border-box}
 .ou-lp h1,.ou-lp h2,.ou-lp h3,.ou-lp p,.ou-lp ul{margin:0}
 .ou-lp a{color:inherit;text-decoration:none}
@@ -24,11 +31,11 @@ const LANDING_CSS = `
 .ou-lp nav{position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:color-mix(in srgb,var(--bg) 85%,transparent);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
 .ou-lp nav .wrap{display:flex;align-items:center;justify-content:space-between;height:64px;gap:12px}
 .ou-lp .logo{font-weight:800;font-size:22px;letter-spacing:-.5px;background:none;border:0;color:var(--ink);cursor:pointer;padding:0;font-family:inherit}.ou-lp .logo b{color:var(--accent)}
-.ou-lp .links{display:flex;gap:24px;font-size:14px;font-weight:500;color:var(--mut)}
+.ou-lp .links{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:500;color:var(--mut)}
 .ou-lp .links a:hover,.ou-lp .links button:hover{color:var(--accent)}
-.ou-lp .links button{background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0}
-.ou-lp .btn{display:inline-flex;align-items:center;gap:8px;background:var(--accent);color:#14291d;padding:12px 22px;border-radius:999px;font-weight:700;font-size:15px;border:0;cursor:pointer;box-shadow:0 8px 24px -8px var(--accent);transition:.2s;font-family:inherit}
-.ou-lp .btn:hover{transform:translateY(-2px);background:#d4912a}
+.ou-lp .links button,.ou-lp .links a{background:none;border:0;color:inherit;font:inherit;cursor:pointer;padding:0 10px;min-height:44px;display:inline-flex;align-items:center;border-radius:10px}
+.ou-lp .btn{display:inline-flex;align-items:center;gap:8px;background:var(--accent);color:#1A1206;padding:12px 22px;border-radius:999px;font-weight:700;font-size:15px;border:0;cursor:pointer;box-shadow:0 8px 24px -8px var(--accent);transition:.2s;font-family:inherit}
+.ou-lp .btn:hover{transform:translateY(-2px);background:#D4A24B}
 .ou-lp .btn.ghost{background:transparent;color:var(--ink);border:1.5px solid var(--line);box-shadow:none}
 .ou-lp .btn.ghost:hover{border-color:var(--accent);color:var(--accent);background:transparent}
 .ou-lp .hero{position:relative;padding:72px 0 56px;background:radial-gradient(60% 50% at 80% 0%,color-mix(in srgb,var(--accent) 18%,transparent),transparent),var(--bg)}
@@ -40,17 +47,17 @@ const LANDING_CSS = `
 .ou-lp .cta{display:flex;gap:12px;flex-wrap:wrap}
 .ou-lp .trust{display:flex;gap:22px;margin-top:30px;color:var(--mut);font-size:13px;font-weight:500;flex-wrap:wrap}
 .ou-lp .trust span::before{content:"✓ ";color:var(--accent);font-weight:800}
-.ou-lp .mock{position:relative;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px;box-shadow:0 40px 80px -30px rgba(235,169,58,.35)}
+.ou-lp .mock{position:relative;background:var(--card);border:1px solid var(--line);border-radius:22px;padding:16px;box-shadow:0 40px 80px -30px rgba(229,179,92,.35)}
 .ou-lp .bar{display:flex;gap:6px;margin-bottom:12px}.ou-lp .bar i{width:10px;height:10px;border-radius:50%;background:var(--line);display:block}.ou-lp .bar i:first-child{background:var(--accent)}
 .ou-lp .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .ou-lp .kpi{background:var(--bg2);border-radius:14px;padding:12px}.ou-lp .kpi small{color:var(--mut);font-size:11px}.ou-lp .kpi b{display:block;font-size:20px}
-.ou-lp .kpi b.up{color:#16a34a}
+.ou-lp .kpi b.up{color:#5CC97B}
 .ou-lp .chart{margin:12px 0;background:var(--bg2);border-radius:14px;padding:10px}
 .ou-lp .tickets{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 .ou-lp .tk{border-radius:12px;padding:10px;font-size:12px;border:1px dashed var(--line)}
 .ou-lp .tk b{display:block;font-size:13px}.ou-lp .tk.n{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 8%,transparent)}
-.ou-lp .chip{position:absolute;background:#1f3a2b;border:1px solid var(--line);color:#fff;font-size:12px;font-weight:700;padding:9px 14px;border-radius:12px;box-shadow:0 12px 30px -8px rgba(0,0,0,.5);display:flex;align-items:center;gap:8px}
-.ou-lp .c1{left:-22px;top:46%}.ou-lp .c2{right:-14px;bottom:-16px;background:var(--accent);color:#14291d}
+.ou-lp .chip{position:absolute;background:#26231F;border:1px solid var(--line);color:#fff;font-size:12px;font-weight:700;padding:9px 14px;border-radius:12px;box-shadow:0 12px 30px -8px rgba(0,0,0,.5);display:flex;align-items:center;gap:8px}
+.ou-lp .c1{left:-22px;top:46%}.ou-lp .c2{right:-14px;bottom:-16px;background:var(--accent);color:#1A1206}
 .ou-lp section{padding:80px 0}
 .ou-lp .alt{background:var(--bg2)}
 .ou-lp .eyebrow{color:var(--accent);font-weight:800;font-size:13px;letter-spacing:.14em;text-transform:uppercase;display:block}
@@ -58,23 +65,36 @@ const LANDING_CSS = `
 .ou-lp .sub{color:var(--mut);max-width:600px}
 .ou-lp .feats{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin-top:40px}
 .ou-lp .f{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:26px;transition:.25s}
-.ou-lp .f:hover{transform:translateY(-6px);border-color:var(--accent);box-shadow:0 24px 40px -24px rgba(235,169,58,.45)}
+.ou-lp .f:hover{transform:translateY(-6px);border-color:var(--accent);box-shadow:0 24px 40px -24px rgba(229,179,92,.45)}
 .ou-lp .ic{width:48px;height:48px;border-radius:12px;border:1px solid color-mix(in srgb,var(--accent) 25%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent);display:grid;place-items:center;margin-bottom:16px}
 .ou-lp .f h3{font-size:18px;margin-bottom:6px;font-weight:700}.ou-lp .f p{color:var(--mut);font-size:15px}
+.ou-lp .shot{display:grid;grid-template-columns:1.55fr 1fr;gap:36px;margin-top:40px;align-items:center}
+.ou-lp .frame{margin:0;border:1px solid var(--line);border-radius:18px;overflow:hidden;background:#0C0B0A;box-shadow:0 30px 60px -30px rgba(0,0,0,.6)}
+.ou-lp .frame-img{position:relative}.ou-lp .frame img{display:block;width:100%;height:auto}
+.ou-lp .frame figcaption{font-size:12px;color:var(--mut);padding:10px 14px;border-top:1px solid var(--line)}
+.ou-lp .dot{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:var(--accent);color:#1A1206;font-weight:800;font-size:14px;display:grid;place-items:center;box-shadow:0 0 0 4px rgba(18,17,16,.7)}
+.ou-lp .callouts{list-style:none;margin:0;padding:0;counter-reset:c;display:flex;flex-direction:column;gap:22px}
+.ou-lp .callouts li{position:relative;padding-left:46px}
+.ou-lp .callouts li::before{counter-increment:c;content:counter(c);position:absolute;left:0;top:0;width:30px;height:30px;border-radius:50%;border:1.5px solid var(--accent);color:var(--accent);font-weight:800;display:grid;place-items:center;font-size:14px}
+.ou-lp .callouts li:nth-child(-n+2)::before{background:var(--accent);color:#1A1206}
+.ou-lp .callouts b{display:block;font-size:17px;margin-bottom:2px}.ou-lp .callouts p{color:var(--mut);font-size:15px;margin:0}
+.ou-lp .also{margin:36px 0 0;display:grid;grid-template-columns:repeat(3,1fr);gap:12px 28px;color:var(--mut);font-size:15px;list-style:none;padding:0}
+.ou-lp .also li::before{content:"✓ ";color:var(--accent);font-weight:800}
+@media(max-width:900px){.ou-lp .shot{grid-template-columns:1fr}.ou-lp .also{grid-template-columns:1fr}}
 .ou-lp .steps{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:40px;counter-reset:s}
 .ou-lp .st{position:relative;padding:24px;border-radius:20px;background:var(--card);border:1px solid var(--line)}
 .ou-lp .st::before{counter-increment:s;content:"0" counter(s);font-size:38px;font-weight:800;color:var(--accent);opacity:.9;display:block;margin-bottom:6px}
 .ou-lp .st h3{font-size:18px;margin-bottom:6px;font-weight:700}
 .ou-lp .st p{color:var(--mut);font-size:14px}
-.ou-lp .stats{border:1px solid var(--line);background:var(--dark);color:#fff;border-radius:28px;padding:44px;display:grid;grid-template-columns:repeat(4,1fr);gap:20px;text-align:center;background-image:radial-gradient(60% 120% at 100% 0,rgba(235,169,58,.45),transparent);margin-top:44px}
-.ou-lp .stats b{font-size:40px;display:block;letter-spacing:-1px}.ou-lp .stats span{color:#d3ddd2;font-size:14px}
+.ou-lp .stats{border:1px solid var(--line);background:var(--dark);color:#fff;border-radius:28px;padding:44px;display:grid;grid-template-columns:repeat(4,1fr);gap:20px;text-align:center;background-image:radial-gradient(60% 120% at 100% 0,rgba(229,179,92,.45),transparent);margin-top:44px}
+.ou-lp .stats b{font-size:40px;display:block;letter-spacing:-1px}.ou-lp .stats span{color:#C7BFB2;font-size:14px}
 .ou-lp .seg{display:flex;gap:10px;flex-wrap:wrap;margin-top:28px}
 .ou-lp .seg span{display:inline-flex;align-items:center;gap:8px;padding:10px 18px;border-radius:999px;border:1.5px solid var(--line);font-weight:600;font-size:14px;background:var(--card);transition:.2s}
 .ou-lp .seg span:hover{border-color:var(--accent);color:var(--accent)}
 .ou-lp .contact{display:grid;grid-template-columns:1fr 1fr;gap:34px;align-items:start}
 .ou-lp .card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:30px}
 .ou-lp .person{display:flex;gap:14px;align-items:center;margin:0 0 22px}
-.ou-lp .av{width:56px;height:56px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#14291d;display:grid;place-items:center;font-weight:800;font-size:20px;flex:none}
+.ou-lp .av{width:56px;height:56px;border-radius:50%;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#1A1206;display:grid;place-items:center;font-weight:800;font-size:20px;flex:none}
 .ou-lp .phone{font-size:26px;font-weight:800;letter-spacing:-.5px;display:inline-block}
 .ou-lp form{display:grid;gap:12px}
 .ou-lp input,.ou-lp select,.ou-lp textarea{width:100%;padding:14px 16px;border-radius:14px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:15px}
@@ -83,7 +103,12 @@ const LANDING_CSS = `
 .ou-lp footer{border-top:1px solid var(--line);padding:38px 0 44px;color:var(--mut);font-size:14px;background:var(--dark)}
 .ou-lp .foot-grid{display:grid;grid-template-columns:1.2fr 1fr;gap:24px;align-items:start}
 .ou-lp .foot-links{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:14px 20px}
-.ou-lp .foot-links button{background:none;border:0;color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer;padding:0;transition:.15s}
+.ou-lp .foot-links button{background:none;border:0;color:var(--ink);font:inherit;font-size:14px;font-weight:600;cursor:pointer;padding:10px 4px;min-height:44px;transition:.15s}
+.ou-lp .plans{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:24px}
+.ou-lp .plan{border:1px solid var(--line, #E7DED0);border-radius:18px;padding:22px;background:var(--card, #fff)}
+.ou-lp .plan b.price{font-size:34px;font-weight:800;display:block;margin:6px 0}
+.ou-lp .plan ul{margin:12px 0 0;padding-left:18px;line-height:1.8;font-size:14px}
+@media(max-width:700px){.ou-lp .plans{grid-template-columns:1fr}.ou-lp .wa{width:48px;height:48px;bottom:calc(84px + env(safe-area-inset-bottom,0px))}}
 .ou-lp .foot-links button:hover{color:var(--accent)}
 .ou-lp .foot-meta{margin-top:8px;font-size:12px;color:var(--mut);line-height:1.6}
 .ou-lp .wa{position:fixed;right:18px;bottom:calc(18px + env(safe-area-inset-bottom,0px));z-index:30;background:#25d366;color:#fff;width:56px;height:56px;border-radius:50%;display:grid;place-items:center;box-shadow:0 10px 30px -6px rgba(37,211,102,.7)}
@@ -97,11 +122,43 @@ const LANDING_CSS = `
 .ou-lp .navbtns{display:flex;gap:10px;align-items:center}
 @media(max-width:900px){.ou-lp .grid2,.ou-lp .contact,.ou-lp .foot-grid{grid-template-columns:1fr}.ou-lp .feats{grid-template-columns:1fr 1fr}.ou-lp .steps{grid-template-columns:1fr 1fr}.ou-lp .stats{grid-template-columns:1fr 1fr}.ou-lp .links{display:none}.ou-lp .c1{left:-6px}.ou-lp .c2{right:-6px}.ou-lp .foot-links{justify-content:flex-start}}
 @media(max-width:560px){.ou-lp .feats,.ou-lp .steps{grid-template-columns:1fr}.ou-lp section{padding:56px 0}.ou-lp .stats{padding:30px 20px}.ou-lp .navbtns .btn{padding:9px 14px;font-size:13px}.ou-lp .navbtns .btn .i{display:none}}
+.ou-lp .menubtn{display:none;background:none;border:1.5px solid var(--line);color:var(--ink);width:44px;height:44px;border-radius:12px;cursor:pointer;place-items:center;font-size:20px}
+.ou-lp .mlinks{display:none}
+.ou-lp .mlinks a{display:flex;align-items:center;min-height:48px;padding:0 20px;border-top:1px solid var(--line);font-weight:600}
+.ou-lp .loginlink{display:none;align-items:center;min-height:44px;padding:0 6px;font-weight:700;font-size:14px;background:none;border:0;color:var(--ink);cursor:pointer;font-family:inherit}
+.ou-lp .stickybar{display:none}
+.ou-lp label.fl{display:grid;gap:6px;font-size:13px;font-weight:700;color:var(--ink)}
+.ou-lp .addnote{background:none;border:0;color:var(--accent);font:inherit;font-size:14px;font-weight:700;text-align:left;min-height:44px;cursor:pointer;padding:0}
+.ou-lp .plan .btn{margin-top:16px;width:100%;justify-content:center}
+.ou-lp .stats b{white-space:nowrap;font-size:clamp(26px,7.5vw,40px)}
+.ou-lp .av{background:var(--accent)!important;color:#1A1206!important}
+@media(max-width:700px){.ou-lp .navbtns .btn{display:none}.ou-lp .loginlink{display:inline-flex}.ou-lp .menubtn{display:grid}.ou-lp .mlinks.open{display:block;background:var(--bg)}
+.ou-lp .stickybar{display:grid;grid-template-columns:1fr 1.4fr;gap:10px;position:fixed;left:0;right:0;bottom:0;z-index:25;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(10px);border-top:1px solid var(--line)}
+.ou-lp .stickybar .btn{justify-content:center;padding:12px 10px;min-height:48px}
+.ou-lp{padding-bottom:calc(72px + env(safe-area-inset-bottom,0px))}
+.ou-lp .wa{bottom:calc(84px + env(safe-area-inset-bottom,0px))}.ou-lp .wa.hide{display:none}}
 @media(prefers-reduced-motion:reduce){.ou-lp *{animation:none!important;transition:none!important}.ou-lp .rv{opacity:1;transform:none}}
 `;
 
 export default function LandingPage({ onNavigate }: LandingPageProps) {
   const rootRef = useRef<HTMLDivElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [plan, setPlan] = useState('');
+  const [showNote, setShowNote] = useState(false);
+  const [contactInView, setContactInView] = useState(false);
+  const pickPlan = (name: string) => {
+    setPlan(name);
+    document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.setTimeout(() => (document.querySelector('.ou-lp form input[name="name"]') as HTMLInputElement | null)?.focus({ preventScroll: true }), 500);
+  };
+  useEffect(() => {
+    // finalX (UX-06): hide the floating WhatsApp button while the contact section (which has its own WhatsApp button) is on screen
+    const el = document.getElementById('contact');
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setContactInView(e.isIntersecting), { threshold: 0.05 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
   const [formStatus, setFormStatus] = useState(
     `Submitting opens WhatsApp with your details for ${SALES_CONTACT.name.split(' ')[0]}.`
   );
@@ -152,22 +209,51 @@ const toggleVideoMute = () => {
     vid.play().catch(() => {});
   }
 };
-  const handleLeadSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleLeadSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const d = new FormData(e.currentTarget);
+    // finalX (OU-22): only real Indian mobiles.
+    const mobile = normalizeIndianMobile(String(d.get('phone') || ''));
+    if (!mobile) {
+      setFormStatus('Please enter a valid 10-digit mobile number (starts with 6–9).');
+      return;
+    }
+    d.set('phone', mobile);
     const text =
       `Hi ${SALES_CONTACT.name.split(' ')[0]}, I\u2019d like an ${BUSINESS_INFO.brandName} demo.\n` +
       `Name: ${String(d.get('name') || '')}\n` +
-      `Phone: ${String(d.get('phone') || '')}\n` +
+      `Phone: ${mobile}\n` +
       `Business: ${String(d.get('biz') || '-')} (${String(d.get('type') || '')})\n` +
+      (plan ? `Plan: ${plan}\n` : '') +
       String(d.get('msg') || '');
-
+    // Open WhatsApp first, inside the tap, so the browser doesn't block the pop-up.
     window.open(
       `https://wa.me/${SALES_CONTACT.whatsappNumber}?text=${encodeURIComponent(text)}`,
       '_blank',
       'noopener,noreferrer'
     );
-    setFormStatus('Thanks! We\u2019ll call you shortly.');
+    // finalX (OU-27): also save the lead, so none are lost if WhatsApp isn't sent.
+    // SERVER CHANGE NEEDED: POST /api/leads { name, phone, business, type, message }.
+    let saved = false;
+    try {
+      const res = await fetch(`${import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com'}/api/leads`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: String(d.get('name') || '').slice(0, 80),
+          phone: mobile,
+          business: String(d.get('biz') || '').slice(0, 120),
+          type: String(d.get('type') || ''),
+          plan: plan || undefined,
+          message: String(d.get('msg') || '').slice(0, 1000),
+          source: 'landing',
+        }),
+      });
+      saved = res.ok;
+    } catch { /* lead still went to WhatsApp */ }
+    setFormStatus(saved
+      ? `Thanks! Request received — we\u2019ll call ${mobile} within one working day.`
+      : 'Thanks! Please press Send in WhatsApp so we get your request.');
   };
 
   return (
@@ -251,10 +337,13 @@ const toggleVideoMute = () => {
             <a href="#features">Features</a>
             <a href="#how">How it works</a>
             <a href="#for">Who it's for</a>
+            <a href="#pricing">Pricing</a>
             <a href="#contact">Contact</a>
           </div>
 
           <div className="navbtns">
+            <button type="button" className="loginlink" onClick={() => onNavigate('/login')}>Login</button>
+            <button type="button" className="menubtn" aria-label="Open menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>{menuOpen ? '✕' : '☰'}</button>
             <button type="button" className="btn ghost" onClick={() => onNavigate('/login')}>
               <svg className="i">
                 <use href="#i-user" />
@@ -262,9 +351,16 @@ const toggleVideoMute = () => {
               Vendor Login
             </button>
             <a className="btn" href="#contact">
-              Book a demo
+              Book a free demo
             </a>
           </div>
+        </div>
+        <div className={`mlinks${menuOpen ? ' open' : ''}`} onClick={() => setMenuOpen(false)}>
+          <a href="#features">Features</a>
+          <a href="#how">How it works</a>
+          <a href="#for">Who it's for</a>
+          <a href="#pricing">Pricing</a>
+          <a href="#contact">Contact</a>
         </div>
       </nav>
 
@@ -272,40 +368,26 @@ const toggleVideoMute = () => {
       <header className="hero" id="top">
         <div className="wrap grid2">
           <div>
-            <span className="pill">
-              <svg className="i">
-                <use href="#i-utensils" />
-              </svg>
-              Built for restaurants, cafés & bars
-            </span>
+            <span className="eyebrow" style={{ marginBottom: 14 }}>For QSRs, vada pav carts and chai counters</span>
             <h1>
-              Run your entire restaurant from <em>one smart screen.</em>
+              Billing, kitchen and galla, <em>on one phone.</em>
             </h1>
             <p className="lead">
-              Orders, kitchen, billing, inventory and payments — all in sync.{' '}
-              {BUSINESS_INFO.brandName} helps you serve faster, waste less and grow sales.
+              Customers scan your QR and order. Your staff bill at the counter, the kitchen sees every order, and at night you know
+              exactly what should be in the galla. ₹299 a month, no commission.
             </p>
             <div className="cta">
               <a className="btn" href="#contact">
-                Get a free demo →
+                Book a free demo →
               </a>
-              <button type="button" className="btn ghost" onClick={() => onNavigate('/login')}>
-                <svg className="i">
-                  <use href="#i-user" />
-                </svg>
-                Login as Vendor
-              </button>
-              <a className="btn ghost" href={`tel:${SALES_CONTACT.phoneHref}`}>
-                <svg className="i">
-                  <use href="#i-phone" />
-                </svg>
-                {SALES_CONTACT.phoneDisplay}
+              <a className="btn ghost" href="#pricing">
+                See pricing
               </a>
             </div>
             <div className="trust">
-              <span>Setup in days</span>
-              <span>UPI & card payments</span>
-              <span>Works on any device</span>
+              <span>We set it up with you</span>
+              <span>UPI straight to your bank</span>
+              <span>Phone, tablet or laptop</span>
             </div>
           </div>
 
@@ -316,9 +398,9 @@ const toggleVideoMute = () => {
                 borderRadius: 22,
                 overflow: 'hidden',
                 border: '1px solid var(--line)',
-                background: '#0d1c13',
+                background: '#0C0B0A',
                 aspectRatio: '16 / 9',
-                boxShadow: '0 40px 80px -30px rgba(235,169,58,.35)',
+                boxShadow: '0 40px 80px -30px rgba(229,179,92,.35)',
               }}
             >
               <video
@@ -361,92 +443,42 @@ const toggleVideoMute = () => {
 </button>
             </div>
 
-            <div className="chip c1">
-              <svg className="i">
-                <use href="#i-bell" />
-              </svg>
-              Order sent to kitchen
-            </div>
-            <div className="chip c2">
-              <svg className="i">
-                <use href="#i-check" />
-              </svg>
-              Paid via UPI
-            </div>
           </div>
         </div>
       </header>
 
-      {/* Features */}
+      {/* Features: one real screen with callouts (de-AI pass) */}
       <section id="features">
         <div className="wrap">
           <div className="rv">
-            <span className="eyebrow">Features</span>
-            <h2>
-              Everything your floor needs.
-              <br />
-              Nothing it doesn't.
-            </h2>
-            <p className="sub">
-              One platform that replaces notebooks, scattered apps and guesswork.
-            </p>
+            <span className="eyebrow">The counter screen</span>
+            <h2>Ek screen. Billing, kitchen and galla.</h2>
+            <p className="sub">This is the real app with a demo menu: what your cashier sees all day.</p>
           </div>
-          <div className="feats">
-            <div className="f rv">
-              <div className="ic">
-                <svg className="i">
-                  <use href="#i-qr" />
-                </svg>
+          <div className="shot rv">
+            <figure className="frame">
+              <div className="frame-img">
+                <img src="/site/counter.jpg" width={1280} height={760} loading="lazy" alt="OrderUstaad counter screen: dish tiles on the left, the bill with Cash and UPI buttons on the right" />
+                <span className="dot" style={{ left: '62%', top: '5%' }} aria-hidden="true">1</span>
+                <span className="dot" style={{ left: '84%', top: '86%' }} aria-hidden="true">2</span>
               </div>
-              <h3>QR & table ordering</h3>
-              <p>Guests scan, browse the menu and order. Fewer errors, faster turns.</p>
-            </div>
-            <div className="f rv">
-              <div className="ic">
-                <svg className="i">
-                  <use href="#i-chef" />
-                </svg>
-              </div>
-              <h3>Kitchen display</h3>
-              <p>Orders land instantly on the kitchen and bar screens with live status.</p>
-            </div>
-            <div className="f rv">
-              <div className="ic">
-                <svg className="i">
-                  <use href="#i-bill" />
-                </svg>
-              </div>
-              <h3>Smart billing</h3>
-              <p>Fast counter POS, discounts, packing charges and daily Galla reconciliation.</p>
-            </div>
-            <div className="f rv">
-              <div className="ic">
-                <svg className="i">
-                  <use href="#i-card" />
-                </svg>
-              </div>
-              <h3>Online payments</h3>
-              <p>UPI, cards and wallets at the table, with automatic reconciliation.</p>
-            </div>
-            <div className="f rv">
-              <div className="ic">
-                <svg className="i">
-                  <use href="#i-box" />
-                </svg>
-              </div>
-              <h3>Inventory control</h3>
-              <p>Track stock and low-stock alerts for kitchen and bar, so nothing runs out.</p>
-            </div>
-            <div className="f rv">
-              <div className="ic">
-                <svg className="i">
-                  <use href="#i-chart" />
-                </svg>
-              </div>
-              <h3>Reports & insights</h3>
-              <p>Best sellers, peak hours and outlet-wise sales in one clean dashboard.</p>
-            </div>
+              <figcaption>Real screen from the app, demo menu (Ustaad Vada Pav)</figcaption>
+            </figure>
+            <ol className="callouts">
+              <li><b>Tap it, type it or say it</b><p>Tap dishes, type a short code like VP, or say “Sunn Ustaad, do vada pav”.</p></li>
+              <li><b>Cash or UPI in one tap</b><p>UPI goes straight to your bank account. No commission on any order.</p></li>
+              <li><b>The kitchen gets every order</b><p>QR and counter orders both show on the kitchen screen, with a sound.</p></li>
+              <li><b>Galla at night</b><p>At closing you see how much cash should be in the galla and how much came by UPI.</p></li>
+            </ol>
           </div>
+          <ul className="also rv">
+            <li>Customers order from the table QR</li>
+            <li>Menu set up from a photo of your board</li>
+            <li>Staff PINs; every cancel and discount saved with a name</li>
+            <li>GST bills and a monthly file for your CA</li>
+            <li>Keeps billing when the internet drops</li>
+            <li>Low-stock alerts for your raw items</li>
+          </ul>
         </div>
       </section>
 
@@ -455,42 +487,24 @@ const toggleVideoMute = () => {
         <div className="wrap">
           <div className="rv">
             <span className="eyebrow">How it works</span>
-            <h2>Live in four simple steps</h2>
+            <h2>How your stall goes live</h2>
           </div>
           <div className="steps">
             <div className="st rv">
-              <h3>Share your menu</h3>
-              <p>We set up your items, prices and tables.</p>
+              <h3>Send us your menu</h3>
+              <p>A photo of your menu board is enough. We set up dishes, prices and tables with you.</p>
             </div>
             <div className="st rv">
-              <h3>Guests order</h3>
-              <p>Via QR code or your staff's counter POS.</p>
+              <h3>Stick the QR</h3>
+              <p>Print the table QR from the app and put it on tables or at the counter.</p>
             </div>
             <div className="st rv">
-              <h3>Kitchen delivers</h3>
-              <p>Real-time tickets for kitchen and bar.</p>
+              <h3>Take orders</h3>
+              <p>Customers scan and order, staff bill at the counter, and the kitchen sees both.</p>
             </div>
             <div className="st rv">
-              <h3>Bill & grow</h3>
-              <p>Instant billing and reports to guide decisions.</p>
-            </div>
-          </div>
-          <div className="stats rv">
-            <div>
-              <b>2×</b>
-              <span>faster order flow</span>
-            </div>
-            <div>
-              <b>0</b>
-              <span>missed orders</span>
-            </div>
-            <div>
-              <b>1</b>
-              <span>dashboard for all outlets</span>
-            </div>
-            <div>
-              <b>24/7</b>
-              <span>support on call</span>
+              <h3>Close the galla</h3>
+              <p>At night, count the cash and match it with the day’s cash and UPI sales.</p>
             </div>
           </div>
         </div>
@@ -501,7 +515,7 @@ const toggleVideoMute = () => {
         <div className="wrap">
           <div className="rv">
             <span className="eyebrow">Who it's for</span>
-            <h2>Made for every kind of hospitality business</h2>
+            <h2>Made for quick-service restaurants and food stalls</h2>
           </div>
           <div className="seg rv">
             <span>
@@ -518,15 +532,15 @@ const toggleVideoMute = () => {
             </span>
             <span>
               <svg className="i">
-                <use href="#i-wine" />
+                <use href="#i-utensils" />
               </svg>
-              Bars & lounges
+              Food stalls & street food
             </span>
             <span>
               <svg className="i">
-                <use href="#i-music" />
+                <use href="#i-cup" />
               </svg>
-              Clubs
+              Chai & snack counters
             </span>
             <span>
               <svg className="i">
@@ -534,13 +548,28 @@ const toggleVideoMute = () => {
               </svg>
               Cloud kitchens
             </span>
-            <span>
-              <svg className="i">
-                <use href="#i-hotel" />
-              </svg>
-              Hotels
-            </span>
           </div>
+        </div>
+      </section>
+
+      {/* finalX (OU-24): pricing on the site */}
+      <section id="pricing">
+        <div className="wrap">
+          <div className="rv">
+            <span className="eyebrow">Pricing</span>
+            <h2>Simple monthly plans. No commission.</h2>
+          </div>
+          <div className="plans rv">
+            {PRICING.map((p) => (
+              <div className="plan" key={p.name}>
+                <span className="eyebrow">{p.name}</span>
+                <b className="price">₹{p.price}<span style={{ fontSize: 15, fontWeight: 600 }}> / month</span></b>
+                <ul>{p.features.map((f) => <li key={f}>{f}</li>)}</ul>
+                <button type="button" className={`btn${p.name === 'Pro' ? '' : ' ghost'}`} onClick={() => pickPlan(p.name)}>Start with {p.name}</button>
+              </div>
+            ))}
+          </div>
+          <p className="note" style={{ marginTop: 12 }}>One restaurant per account. Prices exclude GST. Payment gateway fees (if you use Razorpay) are charged by Razorpay.</p>
         </div>
       </section>
 
@@ -551,7 +580,7 @@ const toggleVideoMute = () => {
             <span className="eyebrow">Contact us</span>
             <h2>Let's get your outlet on {BUSINESS_INFO.brandName}</h2>
             <p className="sub">
-              Tell us about your business and we'll call you back with a free demo.
+              Tell us about your business and we'll call you back to book your free demo.
             </p>
             <div className="card" style={{ marginTop: 26 }}>
               <div className="person">
@@ -591,24 +620,35 @@ const toggleVideoMute = () => {
 
           <div className="card rv">
             <form onSubmit={handleLeadSubmit}>
-              <input name="name" placeholder="Your name" required autoComplete="name" />
-              <input name="phone" type="tel" placeholder="Phone number" required autoComplete="tel" />
-              <input name="biz" placeholder="Café / restaurant / business name" />
-              <select name="type" defaultValue="Café">
+              {plan && <p className="note" data-testid="picked-plan">Plan: <b style={{ color: 'var(--ink)' }}>{plan}</b> · <button type="button" className="addnote" style={{ minHeight: 0, fontSize: 12 }} onClick={() => setPlan('')}>change</button></p>}
+              <label className="fl" htmlFor="lf-name">Your name
+                <input id="lf-name" name="name" required autoComplete="name" />
+              </label>
+              <label className="fl" htmlFor="lf-phone">Mobile number
+                <input id="lf-phone" name="phone" type="tel" inputMode="numeric" placeholder="10 digits" required autoComplete="tel" maxLength={16} />
+              </label>
+              <label className="fl" htmlFor="lf-biz">Stall / restaurant name
+                <input id="lf-biz" name="biz" autoComplete="organization" />
+              </label>
+              <label className="fl" htmlFor="lf-type">Type of business
+              <select id="lf-type" name="type" defaultValue="QSR / quick-service restaurant">
+                <option>QSR / quick-service restaurant</option>
+                <option>Food stall / street food</option>
                 <option>Café</option>
                 <option>Restaurant</option>
-                <option>Bar / Lounge</option>
-                <option>Club</option>
                 <option>Cloud kitchen</option>
                 <option>Other</option>
               </select>
-              <textarea
-                name="msg"
-                rows={3}
-                placeholder="Anything you'd like us to know? (optional)"
-              />
+              </label>
+              {showNote ? (
+                <label className="fl" htmlFor="lf-msg">Note (optional)
+                  <textarea id="lf-msg" name="msg" rows={3} />
+                </label>
+              ) : (
+                <button type="button" className="addnote" onClick={() => setShowNote(true)}>+ Add a note</button>
+              )}
               <button className="btn" type="submit" style={{ justifyContent: 'center' }}>
-                Request free demo →
+                Book a free demo →
               </button>
               <p className="note">{formStatus}</p>
             </form>
@@ -625,7 +665,7 @@ const toggleVideoMute = () => {
   <span>— QR Ordering & POS Management</span>
 </div>
             <div className="foot-meta">
-              {BUSINESS_INFO.legalEntity} · {BUSINESS_INFO.registeredAddress}
+              {BUSINESS_INFO.legalEntity}{BUSINESS_INFO.registeredAddress ? ` · ${BUSINESS_INFO.registeredAddress}` : ''}
               <br />
               Support: {BUSINESS_INFO.supportEmail} · {BUSINESS_INFO.supportPhone} · Sales:{' '}
               {SALES_CONTACT.name} ({SALES_CONTACT.phoneDisplay})
@@ -653,8 +693,12 @@ const toggleVideoMute = () => {
       </footer>
 
       {/* Floating WhatsApp Button */}
+      <div className="stickybar" data-testid="sticky-bar">
+        <a className="btn ghost" href="#pricing">Pricing</a>
+        <a className="btn" href="#contact">Book a free demo</a>
+      </div>
       <a
-        className="wa"
+        className={`wa${contactInView ? ' hide' : ''}`}
         href={`https://wa.me/${SALES_CONTACT.whatsappNumber}`}
         target="_blank"
         rel="noopener noreferrer"

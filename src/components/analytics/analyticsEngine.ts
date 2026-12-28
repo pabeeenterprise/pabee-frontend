@@ -49,6 +49,8 @@ import {
         : 'Table QR';
   
     const statusLower = (raw.kitchenStatus || '').toLowerCase();
+    // finalX (OU-42): orders still in the kitchen are not "served" revenue yet.
+    if (statusLower === 'pending' || statusLower === 'preparing' || statusLower === 'received') return null;
     const { cleanName, note } = parseCustomerAndNote(raw.customerName);
   
     return {

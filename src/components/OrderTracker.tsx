@@ -1,4 +1,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
+import { ProfilingCard } from './ProfilingCard';
+import { flagOn } from '../utils/ylistCore';
+import { getActiveOrder, updateActiveOrder, removeActiveOrder } from '../utils/activeOrders';
 import toast from 'react-hot-toast';
 import { playCustomerReadyAlert, unlockAudio } from '../utils/soundAlerts';
 import { isWebPushSupported, subscribeForOrderPush } from '../utils/webPush';
@@ -73,8 +76,8 @@ export default function OrderTracker({
 
   const [data, setData] = useState<OrderStatusPayload>(() => ({
     id: orderId,
-    token: localStorage.getItem('activeOrderToken') || '—',
-    kitchenStatus: localStorage.getItem('activeOrderStatus') || 'pending',
+    token: getActiveOrder(orderId)?.token || '—',
+    kitchenStatus: getActiveOrder(orderId)?.status || 'pending',
     vendorName: vendorNameFallback,
   }));
   const [itemsOpen, setItemsOpen] = useState(false);
@@ -134,10 +137,10 @@ export default function OrderTracker({
             : json.kitchenStatus || json.status || 'pending';
 
         setData({ ...json, kitchenStatus: nextStatus });
-        localStorage.setItem('activeOrderStatus', nextStatus);
-        if (json.token !== undefined && json.token !== null && Number(json.token) > 0) {
-          localStorage.setItem('activeOrderToken', String(json.token));
-        }
+        updateActiveOrder(orderId, {
+          status: nextStatus,
+          ...(json.token !== undefined && json.token !== null && Number(json.token) > 0 ? { token: String(json.token) } : {}),
+        });
       } catch {
         // silent retry on next tick
       }
@@ -305,9 +308,7 @@ export default function OrderTracker({
          <button
               type="button"
               onClick={() => {
-                localStorage.removeItem('activeOrderId');
-                localStorage.removeItem('activeOrderToken');
-                localStorage.removeItem('activeOrderStatus');
+                removeActiveOrder(orderId);
                 onBackToMenu();
               }}
               className="mt-2 inline-block text-xs font-semibold text-[#92400E] underline"
@@ -790,6 +791,16 @@ export default function OrderTracker({
               </div>
             )}
           </section>
+        )}
+
+        {/* finalX (Ylist #9): one optional ask, only after the food is ready */}
+        {flagOn('profiling') && (
+        <ProfilingCard
+          vendorId={getActiveOrder(orderId)?.vendorId || (() => { try { return localStorage.getItem('pabee_last_vendor') || ''; } catch { return ''; } })()}
+          orderId={orderId}
+          isReady={isReady}
+          shopName={data.vendorName || vendorNameFallback}
+        />
         )}
 
         {/* Live Table Check-in Offer & Reminder Cards */}

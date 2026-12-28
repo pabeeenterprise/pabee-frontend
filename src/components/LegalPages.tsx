@@ -1,13 +1,18 @@
+import OrderUstaadLogo from './OrderUstaadLogo';
+
 export type LegalPageKey = 'privacy' | 'terms' | 'refund' | 'shipping' | 'contact';
 
 // UPDATE THESE DETAILS TO MATCH YOUR EXACT RAZORPAY KYC DOCUMENTS BEFORE SUBMITTING
 export const BUSINESS_INFO = {
-  brandName: 'Orderustaad',
+  brandName: 'OrderUstaad',
   legalEntity: 'Orderustaad (Sole Proprietorship)', // Replace with exact PAN/GST legal name
   domain: 'https://orderustaad.com',
   supportEmail: 'support@orderustaad.com', // Replace with active monitored email
-  supportPhone: '+91-XXXXXXXXXX', // Replace with active Indian mobile number
-  registeredAddress: 'Street Address, Area, City, State - PIN, India', // Must match KYC proof
+  // finalX (OU-21): real number (same one the website already uses for sales calls / WhatsApp).
+  supportPhone: '+91 74991 17133',
+  // finalX (OU-21): MUST be filled with the exact KYC/GST address before launch. While empty,
+  // the address line is hidden instead of showing a fake placeholder.
+  registeredAddress: '',
   supportHours: 'Monday to Saturday, 10:00 AM – 7:00 PM IST',
   lastUpdated: 'November 30, 2026',
 };
@@ -34,18 +39,16 @@ export default function LegalPages({ page, onNavigate }: LegalPagesProps) {
           <button
             type="button"
             onClick={() => onNavigate('/')}
-            className="flex items-center gap-2.5 text-left"
+            className="flex items-center min-h-[44px] text-left"
+            aria-label={`${BUSINESS_INFO.brandName} home`}
           >
-            <span className="w-9 h-9 rounded-xl bg-[#E5B35C] text-[#1A1206] font-extrabold text-lg grid place-items-center">
-              O
-            </span>
-            <span className="font-bold text-lg tracking-tight">{BUSINESS_INFO.brandName}</span>
+            <OrderUstaadLogo variant="dark" size={26} />
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('/login')}
-            className="px-4 h-9 rounded-lg bg-[#E5B35C] text-[#1A1206] font-semibold text-sm hover:opacity-90 transition-opacity"
+            className="px-4 h-11 rounded-lg bg-[#E5B35C] text-[#1A1206] font-semibold text-sm hover:opacity-90 transition-opacity"
           >
             Vendor Login
           </button>
@@ -60,7 +63,7 @@ export default function LegalPages({ page, onNavigate }: LegalPagesProps) {
               key={item.key}
               type="button"
               onClick={() => onNavigate(item.path)}
-              className={`shrink-0 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+              className={`shrink-0 px-3.5 min-h-[44px] rounded-lg text-sm font-semibold transition-colors ${
                 page === item.key
                   ? 'bg-[#E5B35C] text-[#1A1206]'
                   : 'text-[#C7BFB2] hover:bg-[#26231F]'
@@ -250,24 +253,32 @@ export default function LegalPages({ page, onNavigate }: LegalPagesProps) {
                 <div className="text-xs uppercase tracking-wider text-[#9A9184]">Support Email</div>
                 <a
                   href={`mailto:${BUSINESS_INFO.supportEmail}`}
-                  className="text-base font-semibold text-[#E5B35C] hover:underline mt-0.5 block"
+                  className="text-base font-semibold text-[#E5B35C] hover:underline flex items-center min-h-[44px]"
                 >
                   {BUSINESS_INFO.supportEmail}
                 </a>
               </div>
               <div>
                 <div className="text-xs uppercase tracking-wider text-[#9A9184]">Phone</div>
-                <div className="text-base font-semibold text-[#F5F0E8] mt-0.5">
+                <a href={`tel:${BUSINESS_INFO.supportPhone.replace(/\s/g, '')}`} className="text-base font-semibold text-[#E5B35C] hover:underline flex items-center min-h-[44px]">
                   {BUSINESS_INFO.supportPhone}
-                </div>
+                </a>
               </div>
+              {BUSINESS_INFO.registeredAddress && (
+                <div>
+                  <div className="text-xs uppercase tracking-wider text-[#9A9184]">
+                    Operating Address
+                  </div>
+                  <div className="text-base text-[#F5F0E8] mt-0.5">
+                    {BUSINESS_INFO.registeredAddress}
+                  </div>
+                </div>
+              )}
               <div>
-                <div className="text-xs uppercase tracking-wider text-[#9A9184]">
-                  Operating Address
-                </div>
-                <div className="text-base text-[#F5F0E8] mt-0.5">
-                  {BUSINESS_INFO.registeredAddress}
-                </div>
+                <div className="text-xs uppercase tracking-wider text-[#9A9184]">WhatsApp</div>
+                <a href={`https://wa.me/${BUSINESS_INFO.supportPhone.replace(/\D/g, '')}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[44px] text-base font-semibold text-[#E5B35C] hover:underline">
+                  Chat on WhatsApp ({BUSINESS_INFO.supportPhone})
+                </a>
               </div>
               <div>
                 <div className="text-xs uppercase tracking-wider text-[#9A9184]">Support Hours</div>
@@ -282,7 +293,7 @@ export default function LegalPages({ page, onNavigate }: LegalPagesProps) {
         <button
           type="button"
           onClick={() => onNavigate('/')}
-          className="text-[#E5B35C] font-semibold hover:underline"
+          className="text-[#E5B35C] font-semibold hover:underline min-h-[44px] px-3"
         >
           ← Back to {BUSINESS_INFO.brandName} Home
         </button>

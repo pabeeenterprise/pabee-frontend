@@ -17,9 +17,17 @@ export interface ParsedCustomerLink {
   borderColor?: string;
 }
 
+import { normalizeIndianMobile } from './validation';
+
 export function normalizeLinkUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return '';
+  // finalX (OU-38): a mobile number typed into a link slot becomes a WhatsApp chat link
+  // instead of silently disappearing.
+  if (/^[+\d][\d\s-]{8,15}$/.test(trimmed)) {
+    const mobile = normalizeIndianMobile(trimmed);
+    return mobile ? `https://wa.me/91${mobile}` : '';
+  }
   if (/^https?:\/\//i.test(trimmed)) return trimmed;
   if (/^[a-z0-9-]+(\.[a-z0-9-]+)+/i.test(trimmed)) {
     return `https://${trimmed}`;

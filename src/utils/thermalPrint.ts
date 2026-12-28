@@ -2,9 +2,11 @@ import {
   amountInIndianWords,
   buildBillHtmlDocument,
   computeBillFigures,
+  effectiveTaxMode,
   type BillTaxMode,
   type BillTheme,
 } from './billRenderer';
+import { isValidGstin, isValidFssai } from './validation';
 
 export type { BillTaxMode, BillTheme };
 
@@ -34,6 +36,8 @@ export interface PrinterSettings {
   showTokenBox: boolean;
   showVegMarks: boolean;
   showAmountInWords: boolean;
+  // finalX (Ylist #3): composition-scheme stalls issue a Bill of Supply and cannot charge GST
+  gstScheme?: 'regular' | 'composition';
 }
 
 export interface PrintableOrderItem {
@@ -58,6 +62,7 @@ export interface PrintableOrder {
   discountAmount?: number;
   packingFee?: number;
   billNo?: string;
+  paymentStatus?: string | null;
   cashierName?: string;
   paymentRef?: string;
 }
@@ -108,9 +113,11 @@ export function getPrinterSettings(): PrinterSettings {
       parsed.billTheme === 'boxed' || parsed.billTheme === 'compact' || parsed.billTheme === 'poster'
         ? parsed.billTheme
         : DEFAULT_PRINTER_SETTINGS.billTheme;
+    // finalX (OU-03): "exclusive" printed a total higher than the customer paid, because checkout never
+    // adds GST on top. Until prices are charged ex-GST at checkout, old "exclusive" settings print as inclusive.
     const taxMode: BillTaxMode =
-      parsed.taxMode === 'gst_5_excl' || parsed.taxMode === 'gst_5_incl' || parsed.taxMode === 'none'
-        ? parsed.taxMode
+      parsed.taxMode === 'gst_5_excl' || parsed.taxMode === 'gst_5_incl'
+        ? 'gst_5_incl'
         : DEFAULT_PRINTER_SETTINGS.taxMode;
     return {
       ...DEFAULT_PRINTER_SETTINGS,
@@ -150,6 +157,50 @@ export function savePrinterSettings(next: PrinterSettings): void {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
     // ignore storage quota errors
+  }
+}
+
+// finalX (OU-48): bill and GST settings belong to the STALL, not to one phone. They are saved on the
+// server and pulled on every device; localStorage stays as the offline copy.
+// SERVER CHANGE NEEDED: GET/PUT /api/vendors/:id/printer-settings (JSON blob per vendor).
+const SERVER_FIELDS: (keyof PrinterSettings)[] = [
+  'paperWidth', 'storeName', 'storeAddress', 'storePhone', 'gstin', 'fssai', 'footerText',
+  'showBrandFooter', 'billTheme', 'tagline', 'taxMode', 'billPrefix', 'sacStateLine',
+  'showSawtooth', 'showTokenBox', 'showVegMarks', 'showAmountInWords', 'gstScheme',
+];
+
+export async function pushPrinterSettings(apiUrl: string, vendorId: string, token: string | null, s: PrinterSettings): Promise<boolean> {
+  try {
+    const body: Record<string, unknown> = {};
+    SERVER_FIELDS.forEach((k) => { body[k] = s[k]; });
+    const res = await fetch(`${apiUrl}/api/vendors/${vendorId}/printer-settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function pullPrinterSettings(apiUrl: string, vendorId: string, token: string | null): Promise<PrinterSettings | null> {
+  try {
+    const res = await fetch(`${apiUrl}/api/vendors/${vendorId}/printer-settings`, {
+      headers: { Authorization: `Bearer ${token}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const remote = (data && (data.settings || data)) as Partial<PrinterSettings>;
+    if (!remote || typeof remote !== 'object') return null;
+    const local = getPrinterSettings();
+    const merged: PrinterSettings = { ...local };
+    SERVER_FIELDS.forEach((k) => { if (remote[k] !== undefined) (merged as unknown as Record<string, unknown>)[k] = remote[k]; });
+    savePrinterSettings(merged);
+    return getPrinterSettings(); // re-normalise (e.g. legacy exclusive → inclusive)
+  } catch {
+    return null;
   }
 }
 
@@ -497,7 +548,7 @@ function buildEscPosBase64(
       .line(`Total items: ${totalQty}`)
       .feedAndCut(4);
   } else {
-    const figures = computeBillFigures(order, settings.taxMode);
+    const figures = computeBillFigures(order, effectiveTaxMode(settings));
     const showAdjustments =
       figures.packingFee > 0 || figures.discountAmount > 0 || figures.taxEnabled;
 
@@ -514,8 +565,8 @@ function buildEscPosBase64(
 
     if (settings.storeAddress.trim()) b.wrapped(settings.storeAddress, cols);
     if (settings.storePhone.trim()) b.line(`Ph: ${settings.storePhone}`);
-    if (settings.gstin.trim()) b.line(`GSTIN: ${settings.gstin.toUpperCase()}`);
-    if (settings.fssai.trim()) b.line(`FSSAI: ${settings.fssai}`);
+    if (isValidGstin(settings.gstin)) b.line(`GSTIN: ${settings.gstin.toUpperCase()}`);
+    if (isValidFssai(settings.fssai)) b.line(`FSSAI: ${settings.fssai}`);
 
     b.align('left')
       .divider(cols)
@@ -567,7 +618,7 @@ function buildEscPosBase64(
       .pair('TOTAL', `Rs.${totalAmt}`, cols)
       .size('normal')
       .align('center')
-      .line(`Payment: ${formatPaymentLabel(order.paymentMode)}`)
+      .line(`Payment: ${formatPaymentLabel(order.paymentMode)}${order.paymentStatus ? (String(order.paymentStatus).toUpperCase() === 'PAID' ? ' - PAID' : ' - UNPAID') : ''}`)
       .bold(false);
 
     if (order.paymentRef?.trim()) b.line(`Ref: ${order.paymentRef.trim()}`);

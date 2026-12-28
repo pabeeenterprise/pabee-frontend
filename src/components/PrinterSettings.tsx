@@ -1,8 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
+import { useAuth } from '@clerk/react';
+import { isValidGstin, isValidFssai } from '../utils/validation';
 import {
   getPrinterSettings,
   savePrinterSettings,
+  pushPrinterSettings,
+  pullPrinterSettings,
   printOrderSlip,
   getSampleTestOrder,
   buildSlipPreviewHtml,
@@ -16,12 +20,32 @@ import {
 
 export default function PrinterSettings({
   defaultStoreName,
+  vendorId,
 }: {
   defaultStoreName?: string;
+  vendorId?: string;
 }) {
   const [settings, setSettings] = useState<PrinterSettingsState>(() =>
     getPrinterSettings()
   );
+  // finalX (OU-48): settings shared across all of the stall's devices via the server.
+  const { getToken } = useAuth();
+  const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
+  const [syncState, setSyncState] = useState<'idle' | 'saved' | 'local'>('idle');
+  const pushTimer = useRef<number | null>(null);
+  useEffect(() => {
+    if (!vendorId) return;
+    let alive = true;
+    (async () => {
+      const remote = await pullPrinterSettings(API_URL, vendorId, await getToken());
+      if (alive && remote) setSettings(remote);
+    })();
+    return () => { alive = false; };
+  }, [API_URL, getToken, vendorId]);
+  const gstinOk = isValidGstin(settings.gstin || '');
+  const gstinTyped = (settings.gstin || '').trim().length > 0;
+  const fssaiOk = isValidFssai(settings.fssai || '');
+  const fssaiTyped = (settings.fssai || '').trim().length > 0;
   const onAndroid = isAndroidDevice();
   const [previewType, setPreviewType] = useState<'bill' | 'kot'>('bill');
   const previewHtml = useMemo(
@@ -34,6 +58,13 @@ export default function PrinterSettings({
     setSettings((prev) => {
       const next = { ...prev, ...patch };
       savePrinterSettings(next);
+      if (vendorId) {
+        if (pushTimer.current) window.clearTimeout(pushTimer.current);
+        pushTimer.current = window.setTimeout(async () => {
+          const ok = await pushPrinterSettings(API_URL, vendorId, await getToken(), next);
+          setSyncState(ok ? 'saved' : 'local');
+        }, 600);
+      }
       return next;
     });
   };
@@ -57,7 +88,7 @@ export default function PrinterSettings({
     <div className="rounded-2xl border border-[#3A352E] bg-[#1C1A18] p-5 space-y-5 text-[#F5F0E8]">
       <div className="flex items-start justify-between gap-3 flex-wrap">
         <div>
-          <h3 className="text-lg font-bold">Thermal Printer & KOT</h3>
+          
           <p className="text-xs text-[#9A9184] mt-0.5">
             Saved per device — use Browser/USB on your Windows laptop and RawBT on Android.
           </p>
@@ -238,7 +269,7 @@ export default function PrinterSettings({
           </label>
           <input
             type="text"
-            placeholder="e.g. Shop 4, Dharampeth, Nagpur"
+            placeholder="e.g. Shop 4, Lohegao, Pune"
             value={settings.storeAddress}
             onChange={(e) => update({ storeAddress: e.target.value })}
             className="w-full h-10 rounded-lg border border-[#3A352E] bg-[#121110] px-3 text-sm outline-none focus:border-[#E5B35C]"
@@ -253,9 +284,15 @@ export default function PrinterSettings({
             type="text"
             placeholder="27XXXXX0000X1Z5"
             value={settings.gstin}
-            onChange={(e) => update({ gstin: e.target.value.toUpperCase() })}
-            className="w-full h-10 rounded-lg border border-[#3A352E] bg-[#121110] px-3 text-sm uppercase outline-none focus:border-[#E5B35C]"
+            maxLength={15}
+            onChange={(e) => {
+              const g = e.target.value.toUpperCase().replace(/[^0-9A-Z]/g, '');
+              update(isValidGstin(g) ? { gstin: g } : { gstin: g, taxMode: 'none' });
+            }}
+            aria-invalid={gstinTyped && !gstinOk}
+            className={`w-full h-10 rounded-lg border bg-[#121110] px-3 text-sm uppercase outline-none focus:border-[#E5B35C] ${gstinTyped && !gstinOk ? 'border-red-500' : 'border-[#3A352E]'}`}
           />
+          {gstinTyped && !gstinOk && <p className="text-xs text-red-400 mt-1">Not a valid GSTIN (15 characters, checksum). It won’t print, and GST stays off.</p>}
         </div>
 
         <div>
@@ -266,9 +303,13 @@ export default function PrinterSettings({
             type="text"
             placeholder="14-digit FSSAI number"
             value={settings.fssai}
-            onChange={(e) => update({ fssai: e.target.value })}
-            className="w-full h-10 rounded-lg border border-[#3A352E] bg-[#121110] px-3 text-sm outline-none focus:border-[#E5B35C]"
+            inputMode="numeric"
+            maxLength={14}
+            onChange={(e) => update({ fssai: e.target.value.replace(/\D/g, '').slice(0, 14) })}
+            aria-invalid={fssaiTyped && !fssaiOk}
+            className={`w-full h-10 rounded-lg border bg-[#121110] px-3 text-sm outline-none focus:border-[#E5B35C] ${fssaiTyped && !fssaiOk ? 'border-red-500' : 'border-[#3A352E]'}`}
           />
+          {fssaiTyped && !fssaiOk && <p className="text-xs text-red-400 mt-1">FSSAI number must be exactly 14 digits. It won’t print until then.</p>}
         </div>
 
         <div className="sm:col-span-2">
@@ -392,17 +433,17 @@ export default function PrinterSettings({
         <label className="block text-xs font-semibold uppercase tracking-wider text-[#9A9184]">
           Tax Mode
         </label>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 p-1 rounded-xl bg-[#121110] border border-[#3A352E]">
+        <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#121110] border border-[#3A352E]">
           {(
             [
               { id: 'none', label: 'No GST' },
-              { id: 'gst_5_excl', label: '5% GST Exclusive' },
-              { id: 'gst_5_incl', label: '5% GST Inclusive' },
+              { id: 'gst_5_incl', label: '5% GST (included in price)' },
             ] as Array<{ id: BillTaxMode; label: string }>
           ).map((opt) => (
             <button
               key={opt.id}
               type="button"
+              disabled={opt.id !== 'none' && !gstinOk}
               onClick={() => update({ taxMode: opt.id })}
               className={`min-h-[38px] rounded-lg px-2 text-xs font-semibold transition-colors ${
                 settings.taxMode === opt.id
@@ -414,8 +455,22 @@ export default function PrinterSettings({
             </button>
           ))}
         </div>
+        {gstinOk && (
+          <label className="flex items-center gap-2 text-xs text-[#C7BFB2] min-h-[36px]">
+            <input type="checkbox" data-testid="composition-toggle" checked={settings.gstScheme === 'composition'}
+              onChange={(e) => update({ gstScheme: e.target.checked ? 'composition' : 'regular' })} />
+            I am under the GST Composition scheme (bill says “Bill of Supply”, no GST charged on the bill)
+          </label>
+        )}
         <p className="text-xs text-[#9A9184]">
-          The title prints as TAX INVOICE only when GST is on and a GSTIN is saved.
+          {gstinOk && settings.gstScheme === 'composition'
+            ? 'Composition: bills print as BILL OF SUPPLY with no tax lines. You pay tax on turnover through CMP-08 (see Cash → Monthly sales register).'
+            : gstinOk
+            ? 'GST is shown as included in your menu prices (what the customer paid). Bill title: TAX INVOICE.'
+            : 'Add a valid GSTIN above to turn GST on. Without it, bills print as ORDER RECEIPT with no tax lines.'}
+        </p>
+        <p className="text-xs text-[#9A9184]">
+          {syncState === 'saved' ? '✓ Saved for all your devices' : syncState === 'local' ? 'Saved on this device only (server not reachable)' : ''}
         </p>
       </div>
 

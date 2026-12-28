@@ -22,7 +22,7 @@ export default function VendorPortal({ vendorId }: { vendorId: string }) {
               href="/"
               className="text-xs font-semibold text-[#9A9184] hover:text-[#E5B35C] transition-colors"
             >
-              ← Back to Orderustaad
+              ← Back to OrderUstaad
             </a>
             <SignIn
               routing="hash"

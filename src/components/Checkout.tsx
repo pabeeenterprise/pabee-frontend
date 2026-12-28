@@ -1,5 +1,13 @@
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
+import { FoodArt } from './FoodArt';
 import toast from 'react-hot-toast';
+import { upsertActiveOrder, removeActiveOrder } from '../utils/activeOrders';
+import { normalizeIndianMobile, LIMITS } from '../utils/validation';
+import { friendlyError } from '../utils/friendlyError';
+import { buildCustomerFields } from '../utils/orderNote';
+import { pickAddon, type AddonPair, type LearnedPair } from '../utils/addon';
+import { flagOn, getDeviceId, istParts } from '../utils/ylistCore';
+import { getCustomerState } from '../utils/customerProfile';
 import { useCart } from '../context/CartContext';
 import { unlockAudio } from '../utils/soundAlerts';
 
@@ -44,14 +52,16 @@ interface RazorpayProof {
   razorpaySignature: string;
 }
 
-const PACKING_FEE_INR = 10;
+// finalX (OU-15): default only — the stall's own packing fee comes from its profile (packingFee).
+const DEFAULT_PACKING_FEE_INR = 10;
 const TINTS = ['#F6E7D3', '#F3DCCB', '#EAE3C8', '#E3EBD5', '#F1D9D4', '#E8DFD0'];
 const getTint = (id: string) => {
   const hash = [...(id || 'x')].reduce((acc, c) => acc + c.charCodeAt(0), 0);
   return TINTS[hash % TINTS.length];
 };
 
-// Cleans browser autofill like "+91 98765 43210" or "09876543210" into "9876543210"
+// Cleans browser autofill like "+91 98765 43210" or "09876543210" into "9876543210" (display only;
+// finalX OU-34: validity is decided by normalizeIndianMobile from utils/validation).
 const normalizeIndianPhone = (raw: string): string => {
   const digits = raw.replace(/\D/g, '');
   if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
@@ -70,15 +80,17 @@ export default function Checkout({
   onBack: () => void;
   onOrderPlaced?: (orderId: string, vendorName?: string) => void;
 }) {
-  const { cart, updateQty, addToCart, clearCart } = useCart();
+  const { cart, updateQty, addToCart, clearCart, replaceCart } = useCart();
   const [menu, setMenu] = useState<MenuItem[]>([]);
   const [vendorName, setVendorName] = useState('OrderUstaad');
   const [showOrderDetails, setShowOrderDetails] = useState(false);
 
-  // Auto-fill from previous visit on this phone
-  const [customerName, setCustomerName] = useState(
-    () => localStorage.getItem('ou_customer_name') || ''
+  // finalX (Ylist #9): no name box in the cart. A name is only sent if the customer gave it
+  // earlier (3rd visit ask on the tracker); otherwise the token identifies the order.
+  const [customerName] = useState(
+    () => (localStorage.getItem('ou_customer_name') || '').slice(0, LIMITS.customerNameMax)
   );
+  const [packingFeeInr, setPackingFeeInr] = useState(DEFAULT_PACKING_FEE_INR);
   const [phone, setPhone] = useState(
     () => normalizeIndianPhone(localStorage.getItem('ou_customer_phone') || '')
   );
@@ -97,7 +109,6 @@ export default function Checkout({
   const [vendorPayment, setVendorPayment] = useState<VendorPaymentConfig | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
-  const nameInputRef = useRef<HTMLInputElement>(null);
   const phoneInputRef = useRef<HTMLInputElement>(null);
   const [fieldErrors, setFieldErrors] = useState<{ name?: string; phone?: string }>({});
 
@@ -127,7 +138,8 @@ export default function Checkout({
   });
   const autoAddedOfferRef = useRef<string | null>(null);
 
-  const requirePhone = vendorPayment?.requireCustomerPhone ?? true;
+  // finalX (Ylist #9): no forced phone — the token identifies the order; the number is asked later, with a reason
+  const requirePhone = vendorPayment?.requireCustomerPhone ?? false;
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
 
   useEffect(() => {
@@ -188,6 +200,7 @@ export default function Checkout({
         if (profileRes.ok) {
           const data = await profileRes.json();
           if (data?.name) setVendorName(data.name);
+          if (typeof data?.packingFee === 'number' && data.packingFee >= 0) setPackingFeeInr(data.packingFee);
         }
       } catch (err) {
         if ((err as Error)?.name !== 'AbortError') {
@@ -234,7 +247,7 @@ export default function Checkout({
     () => cart.reduce((sum, item) => sum + item.qty, 0),
     [cart]
   );
-  const packingFee = packIt ? PACKING_FEE_INR : 0;
+  const packingFee = packIt ? packingFeeInr : 0;
 
   const checkinOfferDiscount = useMemo(() => {
     if (
@@ -252,21 +265,70 @@ export default function Checkout({
   const totalDiscount = discountAmount + checkinOfferDiscount;
   const finalTotal = Math.max(0, itemTotal - totalDiscount + packingFee);
 
-  // Prevent stale promo discount if diner edits cart items after applying a code
-  const prevItemTotalRef = useRef(itemTotal);
+  // finalX (UX-66): the menu banner advertises the stall's offers, so checkout applies the best one the cart
+  // qualifies for by itself (the server's /promos/verify decides the amount), and re-checks it when the cart
+  // changes instead of dropping it. FinalX's manual box stays for codes the customer types; if the customer
+  // removes an offer, we don't put it back.
+  const [promoOptOut, setPromoOptOut] = useState(false);
+  const [promoAuto, setPromoAuto] = useState(false);
+  const promoSeq = useRef(0);
+  const verifyCode = useCallback(async (code: string): Promise<{ ok: boolean; amount: number; error?: string }> => {
+    const res = await fetch(`${API_URL}/api/vendors/${vendorId}/promos/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, cartItems: cart.map((c) => ({ menuItemId: c.id, name: c.name, qty: c.qty })) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return res.ok && data.success ? { ok: true, amount: Number(data.discountAmount) || 0 } : { ok: false, amount: 0, error: data.error };
+  }, [API_URL, vendorId, cart]);
   useEffect(() => {
-    if (prevItemTotalRef.current !== itemTotal && appliedPromoCode) {
-      setDiscountAmount(0);
-      setAppliedPromoCode(null);
-      toast('Cart updated — please re-apply your promo code', { icon: 'ℹ️' });
-    }
-    prevItemTotalRef.current = itemTotal;
-  }, [itemTotal, appliedPromoCode]);
+    if (!cart.length || !availablePromos.length) return;
+    const seq = ++promoSeq.current;
+    const estimate = (p: Promo) => (p.type === 'FLAT' ? p.value : Math.round((itemTotal * p.value) / 100));
+    (async () => {
+      try {
+        // a code the customer chose: keep it if it still works for the new cart
+        if (appliedPromoCode && !promoAuto) {
+          const r = await verifyCode(appliedPromoCode);
+          if (seq !== promoSeq.current) return;
+          if (r.ok) { setDiscountAmount(r.amount); return; }
+          setDiscountAmount(0); setAppliedPromoCode(null);
+          toast(`${appliedPromoCode} no longer applies${r.error ? ` — ${r.error}` : ''}`, { icon: 'ℹ️' });
+          return;
+        }
+        if (promoOptOut) return;
+        const candidates = availablePromos
+          .filter((p) => itemTotal >= (Number(p.minOrderValue) || 0))
+          .sort((a, b) => estimate(b) - estimate(a));
+        for (const p of candidates) {
+          const r = await verifyCode(p.code);
+          if (seq !== promoSeq.current) return;
+          if (r.ok && r.amount > 0) { setAppliedPromoCode(p.code); setDiscountAmount(r.amount); setPromoAuto(true); return; }
+        }
+        if (seq !== promoSeq.current) return;
+        if (promoAuto) { setAppliedPromoCode(null); setDiscountAmount(0); setPromoAuto(false); }
+      } catch { /* offline: the server still checks the code when the order is placed */ }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemTotal, availablePromos, promoOptOut]);
 
-  const crossSells = useMemo(() => {
-    const inCartIds = new Set(cart.map((c) => c.id));
-    return menu.filter((m) => !inCartIds.has(m.id) && m.available !== false).slice(0, 3);
-  }, [menu, cart]);
+  // finalX (Ylist #5): ONE smart add-on instead of "first 3 dishes"
+  const [addonPairs, setAddonPairs] = useState<AddonPair[]>([]);
+  const [addonLearned, setAddonLearned] = useState<LearnedPair[]>([]);
+  const [addonDismissed, setAddonDismissed] = useState<Set<string>>(new Set());
+  const [addonAccepted, setAddonAccepted] = useState<Record<string, 'pair' | 'learned'>>({});
+  useEffect(() => {
+    if (!vendorId || !flagOn('addon')) return;
+    fetch(`${API_URL}/api/vendors/${vendorId}/addon-pairs`).then((r) => r.json()).then((j) => setAddonPairs(j.pairs || [])).catch(() => {});
+    fetch(`${API_URL}/api/vendors/${vendorId}/addon-suggestions`).then((r) => r.json()).then((j) => setAddonLearned(j.suggestions || [])).catch(() => {});
+  }, [vendorId, API_URL]);
+  const [addonDone, setAddonDone] = useState(false); // one prompt per order
+  const addonPick = useMemo(() => addonDone ? null : pickAddon(
+    cart.map((c) => ({ id: c.id, qty: c.qty })),
+    menu.map((m) => ({ id: m.id, name: m.name, price: m.price, category: m.category, veg: m.veg, available: m.available })),
+    addonPairs, addonLearned,
+    { hourIst: istParts().h, vegOnly: (() => { try { return localStorage.getItem('ou_veg_only') === '1'; } catch { return false; } })(), dismissed: addonDismissed },
+  ), [cart, menu, addonPairs, addonLearned, addonDismissed, addonDone]);
 
   const prepEstimate = useMemo(() => {
     const maxPrep = cart.length
@@ -287,6 +349,7 @@ export default function Checkout({
       menuItemId: c.id,
       name: c.name,
       qty: c.qty,
+      ...(addonAccepted[c.id] ? { addonSource: addonAccepted[c.id] } : {}),
     }));
 
   const handleListenOrder = () => {
@@ -315,12 +378,13 @@ export default function Checkout({
       if (res.ok && data.success) {
         setDiscountAmount(data.discountAmount);
         setAppliedPromoCode(code);
+        setPromoAuto(false);
         toast.success(`Promo applied! Saved ₹${data.discountAmount}`);
       } else {
         toast.error(data.error || 'Invalid promo code');
       }
     } catch {
-      toast.error('Failed to verify promo code');
+      toast.error("Couldn't check this code right now. Please try again.");
     }
   };
 
@@ -328,6 +392,8 @@ export default function Checkout({
     setDiscountAmount(0);
     setAppliedPromoCode(null);
     setPromoCode('');
+    setPromoAuto(false);
+    setPromoOptOut(true);
   };
 
   const loadRazorpayScript = () => {
@@ -361,6 +427,24 @@ export default function Checkout({
           return false;
         }
       }
+      // finalX (OU-35): if the stall changed a price, update the cart and let the customer see the new total first.
+      const changed = cart
+        .map((c) => {
+          const dish = liveItems.find((m) => m.id === c.id) || liveItems.find((m) => m.name.toLowerCase() === c.name.toLowerCase());
+          return dish && Number(dish.price) !== Number(c.price) ? { item: c, newPrice: Number(dish.price) } : null;
+        })
+        .filter(Boolean) as { item: (typeof cart)[number]; newPrice: number }[];
+      if (changed.length > 0) {
+        replaceCart(cart.map((c) => {
+          const ch = changed.find((x) => x.item.id === c.id);
+          return { dish: ch ? { ...c, price: ch.newPrice } : c, qty: c.qty };
+        }));
+        toast.error(
+          `Price updated: ${changed.map((x) => `${x.item.name} ₹${x.item.price} → ₹${x.newPrice}`).join(', ')}. Check your new total and tap Place order again.`,
+          { duration: 8000, id: 'price-changed' }
+        );
+        return false;
+      }
       return true;
     } catch {
       return true;
@@ -373,21 +457,21 @@ export default function Checkout({
   ): Promise<boolean> => {
     try {
       const cleanPhone = normalizeIndianPhone(phone);
-      const finalCustomerName = cookNote.trim()
-        ? `${customerName.trim()} [Note: ${cookNote.trim()}]`
-        : customerName.trim();
+      const customerFields = buildCustomerFields(customerName, cookNote);
 
       const orderPayload = {
         vendorId,
         tableId: packIt
           ? `${tableId && tableId !== 'Counter' && tableId !== 'Table-Unknown' ? `${tableId} · ` : ''}Parcel`
           : tableId || 'Counter',
-        customerName: finalCustomerName,
+        ...customerFields,
         customerPhone: requirePhone ? cleanPhone : cleanPhone || '0000000000',
         paymentMode: finalMode,
         packIt,
         promoCode: appliedPromoCode || undefined,
         items: buildOrderItemsPayload(),
+        deviceId: getDeviceId(),
+        customerId: getCustomerState(vendorId)?.customerId,
         ...(razorpayProof || {}),
         ...(checkinContext
           ? {
@@ -436,12 +520,11 @@ export default function Checkout({
         JSON.stringify([completedOrder, ...existingHistory].slice(0, 5))
       );
 
-      localStorage.setItem('activeOrderId', data.id);
-      localStorage.setItem('activeOrderToken', String(data.tokenNumber));
-      localStorage.setItem('activeOrderStatus', 'pending');
+      upsertActiveOrder({ id: data.id, vendorId, token: String(data.tokenNumber), status: 'pending', vendorName });
 
       clearCart();
       sessionStorage.removeItem('ou_checkin_reorder');
+      sessionStorage.removeItem('ou_checkout_name_draft');
       setCheckinContext(null);
 
       toast.success(
@@ -462,7 +545,7 @@ export default function Checkout({
       }
       return true;
     } catch (err: any) {
-      toast.error(err.message || 'Network error while placing order');
+      toast.error(friendlyError(err, 'Could not place the order. Please try again.'));
       submittingRef.current = false;
       setIsSubmitting(false);
       return false;
@@ -480,15 +563,11 @@ export default function Checkout({
 
     const cleanPhone = normalizeIndianPhone(phone);
 
-    if (!customerName.trim()) {
-      setFieldErrors({ name: 'Please enter your name' });
-      nameInputRef.current?.focus();
-      nameInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
+    // finalX (Ylist #9): no name box — the token identifies the order (name is asked later, optionally)
 
-    if (requirePhone && cleanPhone.length !== 10) {
-      setFieldErrors({ phone: 'Please enter a valid 10-digit mobile number' });
+    const validMobile = normalizeIndianMobile(phone);
+    if ((requirePhone && !validMobile) || (!requirePhone && phone.trim() && !validMobile)) {
+      setFieldErrors({ phone: 'Enter a real 10-digit mobile number (starts with 6, 7, 8 or 9)' });
       phoneInputRef.current?.focus();
       phoneInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
@@ -510,9 +589,7 @@ export default function Checkout({
         const isLoaded = await loadRazorpayScript();
         if (!isLoaded) throw new Error('Razorpay failed to load');
 
-        const finalCustomerName = cookNote.trim()
-          ? `${customerName.trim()} [Note: ${cookNote.trim()}]`
-          : customerName.trim();
+        const customerFields = buildCustomerFields(customerName, cookNote);
 
         const initRes = await fetch(`${API_URL}/api/checkout/razorpay/init`, {
           method: 'POST',
@@ -522,7 +599,7 @@ export default function Checkout({
             tableId: packIt
               ? `${tableId && tableId !== 'Counter' && tableId !== 'Table-Unknown' ? `${tableId} · ` : ''}Parcel`
               : tableId || 'Counter',
-            customerName: finalCustomerName,
+            ...customerFields,
             customerPhone: requirePhone ? cleanPhone : cleanPhone || '0000000000',
             items: buildOrderItemsPayload(),
             promoCode: appliedPromoCode || undefined,
@@ -542,17 +619,10 @@ export default function Checkout({
         }
 
         // Persist draft immediately so a killed mobile tab recovers the paid token on reopen
-     localStorage.setItem('activeOrderId', initData.orderId);
-     localStorage.removeItem('activeOrderToken');
-     localStorage.setItem('activeOrderStatus', 'awaiting_payment');
+        // finalX (OU-01): the draft is added NEXT TO earlier orders, and removing it touches only the draft.
+        upsertActiveOrder({ id: initData.orderId, vendorId, token: null, status: 'awaiting_payment', vendorName });
 
-     const clearDraftTracking = () => {
-       if (localStorage.getItem('activeOrderId') === initData.orderId) {
-         localStorage.removeItem('activeOrderId');
-         localStorage.removeItem('activeOrderToken');
-         localStorage.removeItem('activeOrderStatus');
-       }
-     };
+        const clearDraftTracking = () => removeActiveOrder(initData.orderId);
 
         const finalizeToTracker = (
           orderId: string,
@@ -581,13 +651,13 @@ export default function Checkout({
             JSON.stringify([completedOrder, ...existingHistory].slice(0, 5))
           );
 
-          localStorage.setItem('activeOrderId', orderId);
-          if (tokenNumber && tokenNumber !== '0') {
-            localStorage.setItem('activeOrderToken', tokenNumber);
-          } else {
-            localStorage.removeItem('activeOrderToken');
-          }
-          localStorage.setItem('activeOrderStatus', confirmedNow ? 'pending' : 'awaiting_payment');
+          upsertActiveOrder({
+            id: orderId,
+            vendorId,
+            token: tokenNumber && tokenNumber !== '0' ? tokenNumber : null,
+            status: confirmedNow ? 'pending' : 'awaiting_payment',
+            vendorName,
+          });
 
           clearCart();
           sessionStorage.removeItem('ou_checkin_reorder');
@@ -671,7 +741,7 @@ export default function Checkout({
         });
         rzp.open();
       } catch (err: any) {
-        toast.error(err.message || 'Payment initiation failed');
+        toast.error(friendlyError(err, 'Could not start the payment. Please try again.'));
         submittingRef.current = false;
         setIsSubmitting(false);
       }
@@ -710,6 +780,13 @@ export default function Checkout({
             <span>Listen</span>
           </button>
         </div>
+
+        {appliedPromoCode && discountAmount > 0 && (
+          <div data-testid="offer-applied" className="mx-4 mt-3 rounded-xl border border-[#B7E1C4] dark:border-[#5CC97B]/40 bg-[#EAF7EE] dark:bg-[#13261A] px-4 py-2.5 flex items-center justify-between gap-2 text-sm">
+            <span className="font-semibold text-[#146C31] dark:text-[#5CC97B]">✓ {appliedPromoCode} applied — you save ₹{discountAmount}</span>
+            <button type="button" onClick={() => { setShowOrderDetails(true); setShowCodeInput(true); handleRemovePromo(); }} className="shrink-0 min-h-[36px] px-2 text-xs font-semibold text-[#8A5A00] dark:text-[#E5B35C] underline">Change</button>
+          </div>
+        )}
 
         {/* Compact Collapsible Summary Bar */}
         <div className="mx-4 mt-3 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm overflow-hidden">
@@ -835,7 +912,7 @@ export default function Checkout({
                 {packIt && (
                   <div className="flex justify-between tabular-nums">
                     <span>Packing</span>
-                    <span>+₹{PACKING_FEE_INR}</span>
+                    <span>+₹{packingFeeInr}</span>
                   </div>
                 )}
 
@@ -894,78 +971,36 @@ export default function Checkout({
                 </div>
               </div>
 
-              {crossSells.length > 0 && (
-                <div className="py-3 border-t border-[#E7DED0] dark:border-[#3A352E]">
-                  <div className="text-xs font-semibold px-3.5 mb-2 text-[#5C554B] dark:text-[#C7BFB2]">
-                    Often ordered with this
-                  </div>
-                  <div className="flex gap-2.5 overflow-x-auto px-3.5 pb-1 no-scrollbar">
-                    {crossSells.map((dish) => (
-                      <div
-                        key={dish.id}
-                        className="shrink-0 w-28 border border-[#E7DED0] dark:border-[#3A352E] rounded-xl bg-[#FFFBF5] dark:bg-[#121110] p-2 flex flex-col justify-between"
-                      >
-                        <div
-                          style={{ backgroundColor: getTint(dish.id) }}
-                          className="w-full h-12 rounded-lg grid place-items-center font-bold text-xl text-[#5C554B]"
-                        >
-                          {(dish.name || '?')[0]?.toUpperCase()}
-                        </div>
-                        <div className="text-xs font-semibold leading-tight line-clamp-2 mt-1.5 min-h-[30px]">
-                          {dish.name}
-                        </div>
-                        <div className="text-xs font-bold tabular-nums my-1">₹{dish.price}</div>
-                        <button
-                          type="button"
-                          onClick={() => addToCart(dish)}
-                          className="w-full h-8 rounded-lg bg-[#1C1A17] dark:bg-[#F5F0E8] text-[#FFFBF5] dark:text-[#121110] font-semibold text-xs active:scale-95 transition-transform"
-                        >
-                          + Add
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           )}
         </div>
 
+        {/* finalX (Ylist #5): one add-on, always visible (not hidden under Edit) */}
+              {addonPick && (
+                <div className="mx-4 mt-3" data-testid="addon-card">
+                  <div className="flex items-center gap-3 rounded-xl border border-[#E5B35C]/60 bg-[#FFF7E8] dark:bg-[#26231F] p-3">
+                    <div style={{ backgroundColor: getTint(addonPick.item.id) }} className="w-11 h-11 rounded-lg overflow-hidden shrink-0 [&_svg]:w-6 [&_svg]:h-6">
+                      <FoodArt name={addonPick.item.name} category={addonPick.item.category} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-semibold leading-tight" data-testid="addon-text">{addonPick.message}</div>
+                      <div className="text-xs text-[#5C554B] dark:text-[#C7BFB2]">{addonPick.item.name} · ₹{addonPick.item.price}</div>
+                    </div>
+                    <div className="flex flex-col gap-1 shrink-0">
+                      <button type="button" data-testid="addon-accept"
+                        onClick={() => { addToCart(addonPick.item as unknown as Parameters<typeof addToCart>[0]); setAddonAccepted((m) => ({ ...m, [addonPick.item.id]: addonPick.source })); setAddonDone(true); }}
+                        className="h-9 px-3 rounded-lg bg-[#1C1A17] dark:bg-[#F5F0E8] text-[#FFFBF5] dark:text-[#121110] font-semibold text-xs">+ Add</button>
+                      <button type="button" data-testid="addon-dismiss" onClick={() => { setAddonDismissed((d) => new Set(d).add(addonPick.item.id)); setAddonDone(true); }} className="min-h-[36px] px-2 text-xs text-[#5C554B] dark:text-[#9A9184]">No thanks</button>
+                    </div>
+                  </div>
+                </div>
+              )}
         {/* Diner Details Box */}
         <form
           autoComplete="on"
           onSubmit={(e) => e.preventDefault()}
           className="mx-4 mt-3 p-4 rounded-xl bg-white dark:bg-[#1C1A18] border border-[#E7DED0] dark:border-[#3A352E] shadow-sm space-y-3.5"
         >
-          <div>
-            <label className="block text-sm font-semibold mb-1">Your Name *</label>
-            <input
-              ref={nameInputRef}
-              type="text"
-              name="name"
-              autoComplete="name"
-              enterKeyHint={requirePhone ? 'next' : 'done'}
-              aria-invalid={Boolean(fieldErrors.name)}
-              required
-              placeholder="e.g. Tejas"
-              value={customerName}
-              onChange={(e) => {
-                setCustomerName(e.target.value);
-                if (fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: undefined }));
-              }}
-              className={`w-full h-12 rounded-lg border bg-[#F6F0E6] dark:bg-[#26231F] px-3.5 text-base outline-none focus:border-[#E5B35C] ${
-                fieldErrors.name
-                  ? 'border-red-500'
-                  : 'border-[#E7DED0] dark:border-[#3A352E]'
-              }`}
-            />
-            {fieldErrors.name && (
-              <p role="alert" className="text-xs font-semibold text-red-500 mt-1">
-                {fieldErrors.name}
-              </p>
-            )}
-          </div>
-
           {requirePhone && (
             <div>
               <label className="block text-sm font-semibold mb-1">
@@ -1019,7 +1054,7 @@ export default function Checkout({
                       prev.includes(tag) ? prev : prev ? `${prev}, ${tag}` : tag
                     )
                   }
-                  className="px-2.5 py-1 rounded-full text-xs font-semibold border border-[#E7DED0] dark:border-[#3A352E] bg-[#F6F0E6] dark:bg-[#26231F] active:scale-95 transition-transform"
+                  className="min-h-[36px] px-3 py-1 rounded-full text-xs font-semibold border border-[#E7DED0] dark:border-[#3A352E] bg-[#F6F0E6] dark:bg-[#26231F] active:scale-95 transition-transform"
                 >
                   + {tag}
                 </button>
@@ -1044,7 +1079,7 @@ export default function Checkout({
             >
               ✓
             </span>
-            <span>Pack it to take away (+₹{PACKING_FEE_INR} packing)</span>
+            <span>Pack it to take away (+₹{packingFeeInr} packing)</span>
           </button>
         </form>
 

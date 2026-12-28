@@ -1,114 +1,109 @@
-import { useState } from 'react';
-import { useAuth } from "@clerk/react";
+// finalX (UX-18, UX-32): one name ("Owner PIN"), the same keypad as everywhere else, says what is locked,
+// and a way back in if the owner forgets the PIN (re-check through the login account, then set a new PIN).
+import { useCallback, useState } from 'react';
+import { useAuth, useUser } from '@clerk/react';
 import toast from 'react-hot-toast';
+import { PinPad } from './YlistShell';
+import { rememberOwnerPin } from '../utils/ylistCore';
 
 interface PinLockProps {
   vendorId: string;
+  what?: string;
   onUnlocked: () => void;
-  onCancel: () => void; // To send them back to the POS if they give up
+  onCancel: () => void;
 }
 
-export default function PinLock({ vendorId, onUnlocked, onCancel }: PinLockProps) {
-  const [pin, setPin] = useState('');
-  const [isSettingNew, setIsSettingNew] = useState(false);
+type Mode = 'enter' | 'create' | 'create2' | 'forgot' | 'reset' | 'reset2';
+
+export default function PinLock({ vendorId, what, onUnlocked, onCancel }: PinLockProps) {
+  const [mode, setMode] = useState<Mode>('enter');
+  const [firstPin, setFirstPin] = useState('');
+  const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
   const { getToken } = useAuth();
-  
+  const { user } = useUser();
+  const email = user?.primaryEmailAddress?.emailAddress || 'your login email';
   const API_URL = import.meta.env.VITE_API_URL || 'https://pabee-backend-asia.onrender.com';
 
-  const verifyPin = async (enteredPin: string) => {
+  const post = useCallback(async (path: string, body: unknown) => {
+    const token = await getToken();
+    const res = await fetch(`${API_URL}/api/vendors/${vendorId}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    });
+    return res;
+  }, [API_URL, getToken, vendorId]);
+
+  const weak = (p: string) => /^(\d)\1{3}$/.test(p) || p === '1234';
+
+  const onPin = useCallback(async (pin: string) => {
+    if (mode === 'enter') {
+      setLoading(true);
+      try {
+        const data = await (await post('/pin/verify', { pin })).json();
+        if (data.isSetupRequired) { setMode('create'); toast('First time: create your 4-digit owner PIN.'); }
+        else if (data.success) { void rememberOwnerPin(vendorId, pin); onUnlocked(); }
+        else toast.error('Wrong PIN');
+      } catch { toast.error('Network error — try again'); } finally { setLoading(false); }
+      return;
+    }
+    if (mode === 'create' || mode === 'reset') {
+      if (weak(pin)) { toast.error('Choose a less obvious PIN'); return; }
+      setFirstPin(pin); setMode(mode === 'create' ? 'create2' : 'reset2'); return;
+    }
+    if (mode === 'create2' || mode === 'reset2') {
+      if (pin !== firstPin) { toast.error('The two PINs did not match — start again'); setMode(mode === 'create2' ? 'create' : 'reset'); return; }
+      setLoading(true);
+      try {
+        const res = mode === 'create2' ? await post('/pin', { pin }) : await post('/pin/reset', { code, pin });
+        const ok = res.ok && (await res.json().catch(() => ({ success: true }))).success !== false;
+        if (!ok) { toast.error(mode === 'reset2' ? 'That code is wrong or expired' : 'Could not save the PIN'); if (mode === 'reset2') setMode('forgot'); return; }
+        void rememberOwnerPin(vendorId, pin);
+        window.dispatchEvent(new CustomEvent('ou:pin-changed'));
+        toast.success('Owner PIN saved');
+        onUnlocked();
+      } catch { toast.error('Network error — try again'); } finally { setLoading(false); }
+    }
+  }, [mode, firstPin, code, post, onUnlocked, vendorId]);
+
+  const startForgot = async () => {
     setLoading(true);
     try {
-      const token = await getToken();
-      const res = await fetch(`${API_URL}/api/vendors/${vendorId}/pin/verify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-        body: JSON.stringify({ pin: enteredPin })
-      });
-      const data = await res.json();
-      
-      if (data.isSetupRequired) {
-        setIsSettingNew(true);
-        setPin(''); // Clear the field so they can type a new one
-        toast("First time setup: Create a 4-digit Master PIN.");
-      } else if (data.success) {
-        onUnlocked();
-      } else {
-        toast.error("Incorrect PIN");
-        setPin('');
-      }
-    } catch (error) {
-      toast.error("Network error");
-    } finally {
-      setLoading(false);
-    }
+      const res = await post('/pin/reset-request', {});
+      if (!res.ok) throw new Error();
+      setCode(''); setMode('forgot');
+      toast.success(`Code sent to ${email}`);
+    } catch { toast.error('Could not send the code — check internet'); } finally { setLoading(false); }
   };
 
-  const setMasterPin = async (newPin: string) => {
-     setLoading(true);
-     try {
-       const token = await getToken();
-       const res = await fetch(`${API_URL}/api/vendors/${vendorId}/pin`, {
-         method: 'POST',
-         headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${token}` },
-         body: JSON.stringify({ pin: newPin })
-       });
-       
-       if (res.ok) {
-         toast.success("Master PIN Locked In!");
-         onUnlocked(); // Instantly grant access after creation
-       } else {
-         toast.error("Failed to save PIN");
-       }
-     } catch (err) {
-       toast.error("Network error");
-     } finally {
-       setLoading(false);
-     }
-  };
-
-  const handleInput = (val: string) => {
-    // Strip everything except numbers, max 4 digits
-    const clean = val.replace(/\D/g, '').slice(0, 4);
-    setPin(clean);
-    
-    // Auto-submit the second the 4th digit is typed
-    if (clean.length === 4) {
-      if (isSettingNew) setMasterPin(clean);
-      else verifyPin(clean);
-    }
+  const titles: Record<Mode, [string, string]> = {
+    enter: ['Owner PIN', what ? `${what} is owner-only. Enter your 4-digit owner PIN.` : 'This is owner-only. Enter your 4-digit owner PIN.'],
+    create: ['Create owner PIN', 'Staff can still bill. Cash and settings will need this PIN.'],
+    create2: ['Repeat owner PIN', 'Enter the same 4 digits again.'],
+    forgot: ['Reset owner PIN', `We sent a 6-digit code to ${email}.`],
+    reset: ['New owner PIN', 'Choose a new 4-digit PIN.'],
+    reset2: ['Repeat new PIN', 'Enter the same 4 digits again.'],
   };
 
   return (
-    <div className="fixed inset-0 z-[9999] bg-[#0A0C10]/95 backdrop-blur-md flex flex-col items-center justify-center p-4">
-      <div className="bg-[#13161F] border border-gray-800 rounded-2xl p-8 max-w-sm w-full text-center shadow-2xl relative">
-        
-        {/* Cancel Button */}
-        <button 
-          onClick={onCancel}
-          className="absolute top-4 right-4 w-8 h-8 bg-gray-800 text-gray-400 rounded-full flex items-center justify-center hover:bg-gray-700 hover:text-white transition-colors"
-        >
-          ✕
-        </button>
-
-        <h2 className="text-2xl font-black text-white mb-2">
-          {isSettingNew ? 'Create Master PIN' : 'Enter Master PIN'}
-        </h2>
-        <p className="text-gray-500 text-[10px] font-bold uppercase tracking-widest mb-8">
-          {isSettingNew ? 'This locks your business data from staff' : 'Restricted Owner Access'}
-        </p>
-        
-        <input 
-          type="password" 
-          autoFocus
-          value={pin}
-          onChange={(e) => handleInput(e.target.value)}
-          className="w-full bg-[#1A1D24] text-center text-4xl tracking-[0.5em] font-black text-[#E5B35C] p-4 rounded-xl border border-gray-800 outline-none focus:border-[#E5B35C] transition-colors"
-          placeholder="••••"
-          disabled={loading}
-        />
-        
-        {loading && <p className="text-gray-500 text-xs font-bold mt-4 uppercase animate-pulse">Verifying...</p>}
+    <div className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4" role="dialog" aria-label="Owner PIN" data-testid="pin-lock">
+      <div className="w-full max-w-sm bg-[#1A1816] border border-[#3A352E] rounded-2xl p-4 space-y-3">
+        {mode === 'forgot' ? (
+          <div className="space-y-3">
+            <h3 className="text-base font-extrabold text-[#F5F0E8]">{titles.forgot[0]}</h3>
+            <p className="text-xs text-[#9A9184]">{titles.forgot[1]}</p>
+            <input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" aria-label="6-digit code"
+              data-testid="pin-reset-code" className="w-full h-12 rounded-xl bg-[#121110] border border-[#3A352E] text-center text-xl tracking-[0.4em] text-[#F5F0E8]" />
+            <button type="button" disabled={code.length !== 6} onClick={() => setMode('reset')} className="w-full min-h-[48px] rounded-xl bg-[#E5B35C] text-[#1A1206] font-bold disabled:opacity-40">Next</button>
+            <button type="button" onClick={() => setMode('enter')} className="w-full min-h-[44px] text-xs text-[#9A9184]">Back</button>
+          </div>
+        ) : (
+          <PinPad title={titles[mode][0]} subtitle={titles[mode][1]} busy={loading} onSubmit={onPin} onCancel={onCancel} />
+        )}
+        {mode === 'enter' && (
+          <button type="button" data-testid="pin-forgot" onClick={startForgot} disabled={loading} className="w-full min-h-[44px] text-xs font-semibold text-[#E5B35C]">Forgot PIN?</button>
+        )}
       </div>
     </div>
   );

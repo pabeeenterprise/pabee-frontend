@@ -1,4 +1,6 @@
 import { useState, useEffect } from 'react';
+import AddonPairsEditor from './AddonPairsEditor';
+import { flagOn } from '../utils/ylistCore';
 import { useAuth } from '@clerk/react';
 import toast from 'react-hot-toast';
 import { useTapToConfirm } from '../utils/useTapToConfirm';
@@ -45,6 +47,8 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
   const [value, setValue] = useState('');
   const [minOrderValue, setMinOrderValue] = useState('100');
   const [applyTo, setApplyTo] = useState('ALL');
+  const [maxUses, setMaxUses] = useState('');
+  const [expiresOn, setExpiresOn] = useState('');
   const [isCreatingPromo, setIsCreatingPromo] = useState(false);
   const [showCreateModal, setShowCreateModal] = useState(false);
 
@@ -177,12 +181,38 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
     }
 
     const numValue = Number(value);
-    if (!Number.isFinite(numValue) || numValue <= 0) {
-      toast.error('Enter a valid discount greater than 0');
+    if (!Number.isFinite(numValue) || numValue <= 0 || !Number.isInteger(numValue)) {
+      toast.error('Enter a whole-number discount greater than 0');
       return;
     }
-    if (type === 'PERCENTAGE' && (numValue < 1 || numValue > 100)) {
-      toast.error('Percentage discount must be between 1% and 100%');
+    // finalX (OU-46): guard-rails a busy owner needs.
+    const cleanCode = code.trim().toUpperCase();
+    if (!/^[A-Z0-9]{3,15}$/.test(cleanCode)) {
+      toast.error('Code must be 3–15 letters or numbers, e.g. CHAI10');
+      return;
+    }
+    if (promos.some((p) => p.code.toUpperCase() === cleanCode && p.isActive !== false)) {
+      toast.error(`${cleanCode} already exists. Delete it first or pick another code.`);
+      return;
+    }
+    if (type === 'PERCENTAGE' && (numValue < 1 || numValue > 50)) {
+      toast.error('Percentage discount must be between 1% and 50%');
+      return;
+    }
+    const minSpend = Number(minOrderValue) || 0;
+    if (type === 'FLAT' && numValue >= Math.max(1, minSpend)) {
+      toast.error(minSpend > 0
+        ? `₹${numValue} off on a ₹${minSpend} minimum would make orders (almost) free. Raise the minimum above ₹${numValue}.`
+        : `Set a minimum cart spend above ₹${numValue} for a flat discount.`);
+      return;
+    }
+    const usesNum = maxUses.trim() ? Number(maxUses) : null;
+    if (usesNum !== null && (!Number.isInteger(usesNum) || usesNum < 1)) {
+      toast.error('Max uses must be a whole number, or leave it empty');
+      return;
+    }
+    if (expiresOn && new Date(expiresOn) < new Date(new Date().toDateString())) {
+      toast.error('End date is in the past');
       return;
     }
 
@@ -196,11 +226,13 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
           Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          code: code.trim().toUpperCase(),
+          code: cleanCode,
           type,
           value: numValue,
-          minOrderValue: Number(minOrderValue) || 0,
+          minOrderValue: minSpend,
           applyTo,
+          maxUses: usesNum,
+          expiresAt: expiresOn ? new Date(`${expiresOn}T23:59:59+05:30`).toISOString() : null,
         }),
       });
 
@@ -215,6 +247,8 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
       setValue('');
       setMinOrderValue('100');
       setApplyTo('ALL');
+      setMaxUses('');
+      setExpiresOn('');
       fetchPromoData();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Error creating offer';
@@ -254,6 +288,7 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
 
   return (
     <div className="max-w-xl mx-auto space-y-5 text-[#F5F0E8] font-sans pb-16">
+      {flagOn('addon') && <AddonPairsEditor vendorId={vendorId} />}
       {/* 1. Public Menu Deal Broadcast Marquee */}
       <div className="p-4 rounded-2xl bg-[#1C1A18] border border-[#3A352E] shadow-sm space-y-3">
         <div className="flex items-center justify-between">
@@ -380,6 +415,8 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
                 <div className="text-[11px] text-[#9A9184] mt-1">
                   Min spend: ₹{p.minOrderValue} · Target:{' '}
                   <span className="text-[#C7BFB2]">{p.applyTo === 'ALL' ? 'Entire Cart' : p.applyTo}</span>
+                  {' · '}Used {p.currentUses ?? 0}{p.maxUses ? ` of ${p.maxUses}` : ''}
+                  {p.expiresAt ? ` · Ends ${new Date(p.expiresAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}` : ''}
                 </div>
               </div>
 
@@ -459,7 +496,8 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
                     type="number"
                     required
                     min="1"
-                    max={type === 'PERCENTAGE' ? 100 : undefined}
+                    step="1"
+                    max={type === 'PERCENTAGE' ? 50 : undefined}
                     placeholder={type === 'FLAT' ? '20' : '10'}
                     value={value}
                     onChange={(e) => setValue(e.target.value)}
@@ -499,6 +537,17 @@ export default function OffersPromos({ vendorId }: { vendorId: string }) {
                       </option>
                     ))}
                   </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-semibold text-[#9A9184] mb-1">Max uses (optional)</label>
+                  <input type="number" min="1" step="1" inputMode="numeric" placeholder="e.g. 100" value={maxUses} onChange={(e) => setMaxUses(e.target.value)} className="w-full h-11 rounded-lg bg-[#26231F] border border-[#3A352E] px-3 text-sm text-white outline-none focus:border-[#E5B35C]" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-[#9A9184] mb-1">Ends on (optional)</label>
+                  <input type="date" value={expiresOn} min={new Date().toISOString().slice(0, 10)} onChange={(e) => setExpiresOn(e.target.value)} className="w-full h-11 rounded-lg bg-[#26231F] border border-[#3A352E] px-3 text-sm text-white outline-none focus:border-[#E5B35C]" />
                 </div>
               </div>
 

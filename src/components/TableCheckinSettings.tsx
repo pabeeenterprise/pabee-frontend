@@ -206,9 +206,18 @@ export default function TableCheckinSettings({
               type="number"
               min={1}
               value={config.offerPrice}
-              onChange={(e) => updateConfig({ offerPrice: Math.max(1, Number(e.target.value) || 1) })}
+              max={selectedItem ? Math.max(1, selectedItem.price - 1) : undefined}
+              onChange={(e) => {
+                // finalX (OU-47): an "offer" must be cheaper than the menu price.
+                const raw = Math.max(1, Math.floor(Number(e.target.value) || 1));
+                const cap = selectedItem ? Math.max(1, selectedItem.price - 1) : raw;
+                updateConfig({ offerPrice: Math.min(raw, cap) });
+              }}
               className="w-full h-10 rounded-lg border border-[#3A352E] bg-[#121110] px-3 text-sm outline-none focus:border-[#E5B35C]"
             />
+            {selectedItem && config.offerPrice >= selectedItem.price && (
+              <p className="text-xs text-[#F2B33D] mt-1">Offer price must be below the menu price (₹{selectedItem.price}).</p>
+            )}
           </div>
 
           <div>

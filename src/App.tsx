@@ -1,4 +1,5 @@
 import { useState, useEffect, lazy, Suspense, useCallback } from 'react';
+import { getNewestOpenOrder, getActiveOrder } from './utils/activeOrders';
 import { Toaster } from 'react-hot-toast';
 import { CartProvider } from './context/CartContext';
 import CustomerMenu from './components/CustomerMenu';
@@ -18,6 +19,7 @@ type ResolvedRoute =
       initialSubView: 'menu' | 'scanner';
       vendorId: string;
       tableId: string;
+      trackOrderId?: string;
     }
   | {
       kind: 'vendor';
@@ -30,6 +32,9 @@ type ResolvedRoute =
     }
   | {
       kind: 'landing';
+    }
+  | {
+      kind: 'notfound';
     };
 
 const LEGAL_ROUTES: Record<string, LegalPageKey> = {
@@ -51,6 +56,15 @@ function resolveRoute(): ResolvedRoute {
   const scannedVendor = params.get('vendor');
   const scannedTable = params.get('table');
   const hadLegacyAdminParam = params.has('admin');
+
+  // 0. finalX (OU-37): tapping a "ready" notification opens that order (?track=<orderId>)
+  const trackId = params.get('track');
+  if (trackId) {
+    const saved = getActiveOrder(trackId);
+    if (saved?.vendorId) {
+      return { kind: 'customer', initialSubView: 'menu', vendorId: saved.vendorId, tableId: 'Table-Unknown', trackOrderId: trackId };
+    }
+  }
 
   // 1. Table QR scan (?vendor=<UUID>&table=Table-1) -> Customer Menu (Highest Priority)
   if (scannedVendor) {
@@ -104,48 +118,38 @@ function resolveRoute(): ResolvedRoute {
   }
 
   // 5. Public Root Domain (orderustaad.com) -> Landing Page
-  return { kind: 'landing' };
+  if (pathname === '/' || pathname === '/index.html') return { kind: 'landing' };
+  // finalX (OU-26): unknown addresses get a real "page not found", not a silent home page.
+  return { kind: 'notfound' };
 }
 
 function getSavedActiveOrderForVendor(vendorId: string): string | null {
-  try {
-    const savedVendor = localStorage.getItem('pabee_last_vendor');
-    const savedOrderId = localStorage.getItem('activeOrderId');
-    const savedStatus = localStorage.getItem('activeOrderStatus');
-    if (
-      savedOrderId &&
-      savedVendor === vendorId &&
-      savedStatus !== 'cancelled' &&
-      savedStatus !== 'rejected'
-    ) {
-      return savedOrderId;
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return null;
+  // finalX (OU-02): newest open order for this stall from the multi-order list.
+  return getNewestOpenOrder(vendorId)?.id ?? null;
 }
 
 function CustomerFlow({
   initialSubView,
   initialVendorId,
   initialTableId,
+  trackOrderId,
 }: {
   initialSubView: 'menu' | 'scanner';
   initialVendorId: string;
   initialTableId: string;
+  trackOrderId?: string;
 }) {
   const [vendorId, setVendorId] = useState(initialVendorId);
   const [tableId, setTableId] = useState(initialTableId);
   const [trackedOrderId, setTrackedOrderId] = useState<string | null>(() =>
-    initialSubView === 'menu' ? getSavedActiveOrderForVendor(initialVendorId) : null
+    trackOrderId || (initialSubView === 'menu' ? getSavedActiveOrderForVendor(initialVendorId) : null)
   );
   const [trackedVendorName, setTrackedVendorName] = useState<string>(
     () => localStorage.getItem('activeOrderVendorName') || 'OrderUstaad'
   );
   const [currentView, setCurrentView] = useState<'scanner' | 'menu' | 'checkout' | 'tracker'>(
     () => {
-      if (initialSubView === 'menu' && getSavedActiveOrderForVendor(initialVendorId)) {
+      if (trackOrderId || (initialSubView === 'menu' && getSavedActiveOrderForVendor(initialVendorId))) {
         return 'tracker';
       }
       return initialSubView;
@@ -276,6 +280,7 @@ function App() {
         initialSubView={route.initialSubView}
         initialVendorId={route.vendorId}
         initialTableId={route.tableId}
+        trackOrderId={route.trackOrderId}
       />
     );
   }
@@ -296,6 +301,22 @@ function App() {
       <Suspense fallback={fallbackLoader}>
         <LegalPages page={route.page} onNavigate={navigate} />
       </Suspense>
+    );
+  }
+
+  if (route.kind === 'notfound') {
+    return (
+      <main className="min-h-screen bg-[#121110] text-[#F5F0E8] flex items-center justify-center p-6">
+        <div className="max-w-sm text-center space-y-4">
+          <h1 className="text-2xl font-bold">Page not found</h1>
+          <p className="text-sm text-[#C7BFB2]">
+            This address doesn’t exist. If you were trying to order, please scan the QR code on your table again.
+          </p>
+          <button type="button" onClick={() => navigate('/')} className="w-full h-12 rounded-xl bg-[#E5B35C] text-[#1A1206] font-semibold">
+            Go to OrderUstaad home
+          </button>
+        </div>
+      </main>
     );
   }
 

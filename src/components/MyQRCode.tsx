@@ -1,16 +1,30 @@
 import { useState, useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { markQrDownloaded } from './SetupChecklist';
+import { LIMITS } from '../utils/validation';
+import toast from 'react-hot-toast';
+
+/** finalX: the same link the table QR opens (also used by the checklist's "Try it"). */
+export function tableOrderUrl(vendorId: string, table = 'Table-1') {
+  const raw = import.meta.env.VITE_PUBLIC_APP_URL || (typeof window !== 'undefined' ? window.location.origin : 'https://project-r73rm.vercel.app');
+  return `${String(raw).replace(/\/$/, '')}/?vendor=${encodeURIComponent(vendorId)}&table=${encodeURIComponent(table)}`;
+}
 
 export default function MyQRCode({ vendorId }: { vendorId: string }) {
   const [tableId, setTableId] = useState('Table-1');
   const [vendorName, setVendorName] = useState('Loading...');
+  // finalX (UX-24): no generic "Our Kitchen" standee — the stall must be named first.
+  const [hasName, setHasName] = useState(true);
   const [isDownloading, setIsDownloading] = useState(false);
 
   const rawBaseUrl =
   import.meta.env.VITE_PUBLIC_APP_URL ||
   (typeof window !== 'undefined' ? window.location.origin : 'https://project-r73rm.vercel.app');
 const baseUrl = rawBaseUrl.replace(/\/$/, '');
-const qrPayload = `${baseUrl}/?vendor=${encodeURIComponent(vendorId)}&table=${encodeURIComponent(tableId)}`;
+  // finalX (OU-47): a table name is required, so every order says where it came from.
+  const cleanTable = tableId.trim().replace(/^-+|-+$/g, '');
+  const tableOk = cleanTable.length > 0;
+const qrPayload = `${baseUrl}/?vendor=${encodeURIComponent(vendorId)}&table=${encodeURIComponent(cleanTable || 'Counter')}`;
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -18,7 +32,8 @@ const qrPayload = `${baseUrl}/?vendor=${encodeURIComponent(vendorId)}&table=${en
         const res = await fetch(`${import.meta.env.VITE_API_URL}/api/vendors/${vendorId}/profile`);
         if (res.ok) {
           const data = await res.json();
-          setVendorName(data.name || 'Our Kitchen');
+          setVendorName(data.name || 'Your stall name');
+          setHasName(!!data.name && data.name !== 'Your Stall');
         } else {
           setVendorName('Our Kitchen');
         }
@@ -34,6 +49,7 @@ const qrPayload = `${baseUrl}/?vendor=${encodeURIComponent(vendorId)}&table=${en
 
   // 🎨 HIGH-RES TENT-CARD GENERATOR & DOWNLOADER
   const handleDownloadCard = () => {
+    if (!tableOk) return;
     setIsDownloading(true);
     const svgElement = document.getElementById('table-qr-svg');
     if (!svgElement) {
@@ -163,6 +179,7 @@ const qrPayload = `${baseUrl}/?vendor=${encodeURIComponent(vendorId)}&table=${en
       link.download = `${vendorName.replace(/\s+/g, '_')}_${tableId}_QR.png`;
       link.href = canvas.toDataURL('image/png', 1.0);
       link.click();
+      markQrDownloaded(vendorId);
 
       URLObject.revokeObjectURL(blobURL);
       setIsDownloading(false);
@@ -173,30 +190,36 @@ const qrPayload = `${baseUrl}/?vendor=${encodeURIComponent(vendorId)}&table=${en
 
   return (
     <div className="flex flex-col gap-6 h-full font-sans">
-      <div>
-        <h1 className="text-3xl font-serif text-[#E5B35C] mb-1">My QR Code</h1>
-        <p className="text-xs text-gray-500">Generate high-res table standees and stickers.</p>
-      </div>
+      <p className="text-sm text-[#9A9184]">Print one for each table or the counter. Customers scan it to see your menu and order.</p>
+      {!hasName && (
+        <div role="alert" data-testid="qr-needs-name" className="rounded-xl border border-[#F2B33D]/50 bg-[#2E2410] p-3 text-sm text-[#F2B33D] flex items-center justify-between gap-3">
+          <span>Add your stall name first — it is printed on the standee.</span>
+          <button type="button" className="min-h-[44px] px-3 rounded-lg bg-[#E5B35C] text-[#1A1206] text-xs font-bold shrink-0" onClick={() => window.dispatchEvent(new CustomEvent('ou:go', { detail: { tab: 'more', sub: 'settings' } }))}>Add name</button>
+        </div>
+      )}
 
       <div className="flex-1 flex justify-center mt-4">
-        <div className="bg-[#13161F] border border-[#1F2330] rounded-2xl p-8 flex flex-col items-center max-w-sm w-full h-fit shadow-2xl">
-          <p className="text-[10px] text-gray-500 font-bold tracking-widest uppercase mb-2">Scan to order from</p>
+        <div className="bg-[#1C1A18] border border-[#3A352E] rounded-2xl p-8 flex flex-col items-center max-w-sm w-full h-fit shadow-2xl">
+          <p className="text-[10px] text-[#9A9184] font-bold tracking-widest uppercase mb-2">Scan to order from</p>
           <h2 className="text-2xl font-serif text-white mb-5 text-center tracking-wide">{vendorName}</h2>
 
           {/* Location / Table Input */}
-          <div className="flex items-center gap-3 mb-6 bg-[#0B0E14] border border-gray-800 rounded-lg p-2 px-3 w-full">
-            <span className="text-xs text-gray-500 uppercase tracking-widest font-bold">Location:</span>
+          <div className="flex items-center gap-3 mb-6 bg-[#121110] border border-[#3A352E] rounded-lg p-2 px-3 w-full">
+            <span className="text-xs text-[#9A9184] uppercase tracking-widest font-bold">Table:</span>
             <input 
               type="text" 
               value={tableId} 
+              maxLength={LIMITS.tableNameMax}
+              aria-label="Table or counter name"
               onChange={(e) => setTableId(e.target.value.replace(/\s+/g, '-'))}
               className="bg-transparent outline-none text-white text-sm font-bold w-full"
               placeholder="e.g. Table-1"
             />
           </div>
 
+          {!tableOk && <p role="alert" className="text-xs text-[#F2B33D] -mt-4 mb-4 w-full">Enter a table or counter name (e.g. Table-1, Counter).</p>}
           {/* Scannable Target SVG */}
-          <div className="bg-white p-4 rounded-xl mb-4 shadow-sm border-4 border-gray-800">
+          <div className="bg-white p-4 rounded-xl mb-4 shadow-sm border-4 border-[#3A352E]">
             <QRCodeSVG 
               id="table-qr-svg"
               value={qrPayload} 
@@ -208,27 +231,27 @@ const qrPayload = `${baseUrl}/?vendor=${encodeURIComponent(vendorId)}&table=${en
             />
           </div>
 
-          <p className="text-xs text-gray-400 mb-6 font-mono tracking-wide bg-gray-900 px-3 py-1.5 rounded text-center break-all w-full">
-            {qrPayload}
-          </p>
+          <button type="button" data-testid="copy-qr-link" onClick={async () => { try { await navigator.clipboard.writeText(qrPayload); toast.success('Link copied'); } catch { toast.error('Could not copy — long-press the QR instead'); } }}
+            className="mb-5 min-h-[44px] px-4 rounded-lg border border-[#3A352E] text-xs font-bold text-[#E5B35C]">🔗 Copy link</button>
 
           <div className="flex gap-3 w-full">
             <button 
               onClick={() => window.print()}
-              className="flex-1 bg-transparent border border-gray-600 text-gray-300 font-bold py-2.5 rounded-lg text-xs hover:text-white hover:border-gray-400 transition-colors"
+              disabled={!tableOk || !hasName}
+              className="disabled:opacity-40 flex-1 min-h-[44px] bg-transparent border border-[#3A352E] text-[#C7BFB2] font-bold py-2.5 rounded-lg text-xs hover:text-white hover:border-[#9A9184] transition-colors"
             >
               Print
             </button>
             <button 
               onClick={handleDownloadCard}
-              disabled={isDownloading}
-              className="flex-1 bg-[#E5B35C] text-[#0B0E14] font-bold py-2.5 rounded-lg text-xs hover:bg-[#d4a24b] transition-all disabled:opacity-50"
+              disabled={isDownloading || !tableOk || !hasName}
+              className="flex-1 min-h-[44px] bg-[#E5B35C] text-[#121110] font-bold py-2.5 rounded-lg text-xs hover:bg-[#D4A24B] transition-all disabled:opacity-50"
             >
               {isDownloading ? 'Generating...' : 'Download Standee'}
             </button>
           </div>
 
-          <p className="text-[11px] text-gray-500 text-center mt-5 leading-relaxed px-2">
+          <p className="text-[11px] text-[#9A9184] text-center mt-5 leading-relaxed px-2">
             Downloading generates a 300 DPI tent card formatted for acrylic table stands.
           </p>
         </div>

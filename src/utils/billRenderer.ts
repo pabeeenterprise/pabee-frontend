@@ -1,4 +1,5 @@
 import type { PrintableOrder, PrinterSettings } from './thermalPrint';
+import { isValidGstin, isValidFssai } from './validation';
 
 export type BillTheme = 'poster' | 'boxed' | 'compact';
 export type BillTaxMode = 'none' | 'gst_5_excl' | 'gst_5_incl';
@@ -263,10 +264,26 @@ function formatPaymentLabel(mode?: string | null): string {
   return 'CASH';
 }
 
-function resolveBillNo(order: PrintableOrder, settings: PrinterSettings): string {
+// finalX (OU-03): tokens restart every day, so "prefix + token" repeated. Until the server issues a
+// running invoice number (billNo), the fallback is unique within the financial year:
+// <prefix><FY>/<MMDD>-<token>, e.g. UVP/2627/1217-012.
+export function resolveBillNo(order: PrintableOrder, settings: PrinterSettings): string {
   if (order.billNo && order.billNo.trim()) return order.billNo.trim();
   const prefix = (settings.billPrefix || '').trim();
-  return `${prefix}${order.token ?? ''}`;
+  const d = order.createdAt ? new Date(order.createdAt) : new Date();
+  const ist = new Date(d.getTime() + (330 + d.getTimezoneOffset()) * 60000);
+  const y = ist.getFullYear();
+  const fyStart = ist.getMonth() >= 3 ? y : y - 1;
+  const fy = `${String(fyStart).slice(2)}${String(fyStart + 1).slice(2)}`;
+  const mmdd = `${String(ist.getMonth() + 1).padStart(2, '0')}${String(ist.getDate()).padStart(2, '0')}`;
+  const tok = String(order.token ?? '').padStart(3, '0');
+  return `${prefix}${fy}/${mmdd}-${tok}`;
+}
+
+// finalX (OU-48): GST lines and "TAX INVOICE" only with a valid GSTIN.
+export function effectiveTaxMode(settings: PrinterSettings): BillTaxMode {
+  if (settings.gstScheme === 'composition') return 'none';
+  return settings.taxMode !== 'none' && isValidGstin(settings.gstin || '') ? 'gst_5_incl' : 'none';
 }
 
 function resolveTheme(theme: BillTheme | undefined): BillTheme {
@@ -289,7 +306,8 @@ export function buildBillHtmlDocument(order: PrintableOrder, settings: PrinterSe
   const theme = resolveTheme(settings.billTheme);
   const is58 = settings.paperWidth !== '80mm';
   const pageWidth = is58 ? '58mm' : '80mm';
-  const figures = computeBillFigures(order, settings.taxMode);
+  const taxMode = effectiveTaxMode(settings);
+  const figures = computeBillFigures(order, taxMode);
   const place = orderPlace(order.tableId);
   const orderLabel = place.type === place.detail ? place.type : `${place.type} · ${place.detail}`;
   const storeTitle = escapeHtml(
@@ -301,9 +319,12 @@ export function buildBillHtmlDocument(order: PrintableOrder, settings: PrinterSe
   const showToken = settings.showTokenBox !== false;
   const showVeg = settings.showVegMarks !== false;
   const showWords = theme !== 'compact' && settings.showAmountInWords !== false;
-  const gstin = (settings.gstin || '').trim();
-  const isTaxInvoice = settings.taxMode !== 'none' && gstin.length > 0;
-  const docTitle = isTaxInvoice ? 'TAX INVOICE' : 'ORDER RECEIPT';
+  const gstinRaw = (settings.gstin || '').trim();
+  const gstin = isValidGstin(gstinRaw) ? gstinRaw : '';
+  const fssai = isValidFssai(settings.fssai || '') ? (settings.fssai || '').trim() : '';
+  const isTaxInvoice = taxMode !== 'none';
+  const isBillOfSupply = settings.gstScheme === 'composition' && !!gstin;
+  const docTitle = isTaxInvoice ? 'TAX INVOICE' : isBillOfSupply ? 'BILL OF SUPPLY' : 'ORDER RECEIPT';
   const billNo = escapeHtml(resolveBillNo(order, settings));
   const when = escapeHtml(formatIstDateTime(order.createdAt));
   const cashier = ((order.cashierName || settings.cashierName || '') as string).trim();
@@ -315,7 +336,7 @@ export function buildBillHtmlDocument(order: PrintableOrder, settings: PrinterSe
     (settings.storeAddress || '').trim(),
     (settings.storePhone || '').trim() ? `Ph: ${(settings.storePhone || '').trim()}` : '',
     gstin ? `GSTIN: ${gstin.toUpperCase()}` : '',
-    (settings.fssai || '').trim() ? `FSSAI: ${(settings.fssai || '').trim()}` : '',
+    fssai ? `FSSAI: ${fssai}` : '',
   ].filter(Boolean);
 
   const itemRows = order.items
@@ -596,6 +617,7 @@ export function buildBillHtmlDocument(order: PrintableOrder, settings: PrinterSe
         : ''
     }
     <div class="doc-title">${docTitle}</div>
+    ${isBillOfSupply ? `<div style="text-align:center;font-size:10px;margin:2px 0 4px">Composition taxable person, not eligible to collect tax on supplies</div>` : ''}
     <div class="kv"><span>Bill No</span><span>${billNo}</span></div>
     <div class="kv"><span>Date</span><span>${when}</span></div>
     <div class="kv"><span>Order</span><span>${escapeHtml(orderLabel)}</span></div>
@@ -612,7 +634,13 @@ export function buildBillHtmlDocument(order: PrintableOrder, settings: PrinterSe
     </table>
     <div class="sum">${summary.join('')}</div>
     <div class="total-bar fill-invert"><span>TOTAL</span><span>${formatRupee(figures.grandTotal)}</span></div>
-    <div class="pay">Payment: ${escapeHtml(formatPaymentLabel(order.paymentMode))}</div>
+    <div class="pay">Payment: ${escapeHtml(formatPaymentLabel(order.paymentMode))}${
+      order.paymentStatus
+        ? String(order.paymentStatus).toUpperCase() === 'PAID'
+          ? ' · PAID'
+          : ` · UNPAID — collect ₹${escapeHtml(String(Math.round(Number(order.total) || 0)))}`
+        : ''
+    }</div>
     ${paymentRef ? `<div class="pay-ref">Ref: ${escapeHtml(paymentRef)}</div>` : ''}
     ${showWords ? `<div class="words">${escapeHtml(amountInIndianWords(figures.grandTotal))}</div>` : ''}
     ${sac ? `<div class="footer-line">${escapeHtml(sac)}</div>` : ''}

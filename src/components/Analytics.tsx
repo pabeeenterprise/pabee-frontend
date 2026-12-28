@@ -401,7 +401,7 @@ export default function Analytics({ vendorId }: { vendorId: string }) {
                 type="button"
                 aria-pressed={filters.preset === p}
                 onClick={() => setPreset(p)}
-                className={`min-h-[30px] px-3 rounded-full text-xs font-semibold transition-colors ${
+                className={`min-h-[40px] px-3 rounded-full text-xs font-semibold transition-colors ${
                   filters.preset === p
                     ? 'bg-[#F5F0E8] text-[#121110]'
                     : 'text-[#9A9184] hover:text-[#F5F0E8]'

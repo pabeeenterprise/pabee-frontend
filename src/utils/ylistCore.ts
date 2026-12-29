@@ -53,10 +53,10 @@ const DEFAULT_FLAGS: Record<YFlag, boolean> = {
   gst: true,        // BE-3, BE-24 live
   theft: true,      // BE-15, BE-16, BE-17, BE-25, BE-28 live
   offline: true,    // BE-14 live (test on real phone before merging to main)
-  forecast: false,  // waits for BE-19 (/prep-components)
-  stations: false,  // waits for BE-19, BE-21
-  menuImport: false,// waits for BE-22 (/menu/bulk)
-  addon: false,     // waits for BE-18 (/addon-pairs, /addon-suggestions)
+  forecast: true,  // waits for BE-19 (/prep-components)
+  stations: true,  // waits for BE-19, BE-21
+  menuImport: true,// waits for BE-22 (/menu/bulk)
+  addon: true,     // waits for BE-18 (/addon-pairs, /addon-suggestions)
   profiling: false, // waits for BE-23 (/api/customers/*)
   voice: false,     // keep off until tested in stall noise
 };

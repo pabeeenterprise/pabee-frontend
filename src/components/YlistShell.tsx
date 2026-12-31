@@ -112,41 +112,211 @@ export function StaffChip({ vendorId }: { vendorId: string }) {
 export function StepUpHost() {
   const [req, setReq] = useState<StepUpRequest | null>(null);
   const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<'enter' | 'forgot' | 'reset' | 'reset2'>('enter');
+  const [code, setCode] = useState('');
+  const [firstPin, setFirstPin] = useState('');
+
+  const close = useCallback((result: StaffRef | null) => {
+    setReq((cur) => {
+      cur?.resolve(result);
+      return null;
+    });
+    setMode('enter');
+    setCode('');
+    setFirstPin('');
+  }, []);
+
   useEffect(() => {
-    const on = (e: Event) => setReq((e as CustomEvent<StepUpRequest>).detail);
+    const on = (e: Event) => {
+      setReq((e as CustomEvent<StepUpRequest>).detail);
+      setMode('enter');
+      setCode('');
+      setFirstPin('');
+    };
     window.addEventListener('ou:stepup', on);
     return () => window.removeEventListener('ou:stepup', on);
   }, []);
+
+  const ownerNeeded = req
+    ? req.owner || !getCurrentStaff(req.vendorId) || getCurrentStaff(req.vendorId)?.role === 'owner'
+    : false;
+
+  const startForgot = useCallback(async () => {
+    if (!req) return;
+    setBusy(true);
+    try {
+      const r = await apiFetch(`/api/vendors/${req.vendorId}/pin/reset-request`, {
+        method: 'POST',
+        body: {},
+      });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        throw new Error(j.error || 'Could not send reset code');
+      }
+      setCode('');
+      setMode('forgot');
+      toast.success('6-digit reset code sent to your login email');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Could not send the code — check internet');
+    } finally {
+      setBusy(false);
+    }
+  }, [req]);
+
   const submit = useCallback(async (pin: string) => {
     if (!req) return;
     const me = getCurrentStaff(req.vendorId);
-    // owner-only actions always need the OWNER's PIN, whoever is signed in (staff can't approve themselves)
-    const ownerNeeded = req.owner || !me || me.role === 'owner';
-    const staffId = ownerNeeded ? 'st_owner' : me!.staffId;
-    const owner: StaffRef = { staffId: 'st_owner', name: 'Mahesh', role: 'owner', since: Date.now() };
+    const needOwner = req.owner || !me || me.role === 'owner';
+    const staffId = needOwner ? 'st_owner' : me!.staffId;
+    const owner: StaffRef = { staffId: 'st_owner', name: 'Owner', role: 'owner', since: Date.now() };
+
+    if (mode === 'reset') {
+      if (/^(\d)\1{3}$/.test(pin) || pin === '1234') {
+        toast.error('Choose a less obvious PIN');
+        return;
+      }
+      setFirstPin(pin);
+      setMode('reset2');
+      return;
+    }
+
+    if (mode === 'reset2') {
+      if (pin !== firstPin) {
+        toast.error('Those two PINs did not match');
+        setMode('reset');
+        return;
+      }
+      setBusy(true);
+      try {
+        const r = await apiFetch(`/api/vendors/${req.vendorId}/pin/reset`, {
+          method: 'POST',
+          body: { code, pin },
+        });
+        const j = await r.json().catch(() => ({ success: true }));
+        if (!r.ok || j.success === false) {
+          toast.error('That code is wrong or expired');
+          setMode('forgot');
+          return;
+        }
+        void rememberOwnerPin(req.vendorId, pin);
+        window.dispatchEvent(new CustomEvent('ou:pin-changed'));
+        toast.success('New owner PIN saved');
+        close(owner);
+      } catch {
+        toast.error('Network error — try again');
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+
     setBusy(true);
     try {
-      const r = await apiFetch(`/api/vendors/${req.vendorId}/staff/verify`, { method: 'POST', body: { staffId, pin } });
+      const r = await apiFetch(`/api/vendors/${req.vendorId}/staff/verify`, {
+        method: 'POST',
+        body: { staffId, pin },
+      });
       const j = await r.json();
-      if (!j.success) { toast.error('Wrong PIN'); return; }
-      if (ownerNeeded) void rememberOwnerPin(req.vendorId, pin);
-      req.resolve(ownerNeeded ? owner : me);
-      setReq(null);
+      if (!j.success) {
+        toast.error('Wrong PIN');
+        return;
+      }
+      if (needOwner) void rememberOwnerPin(req.vendorId, pin);
+      close(needOwner ? owner : me);
     } catch (err) {
-      // offline: the owner PIN still works from the hash saved on this phone
-      if (ownerNeeded && isNetworkError(err)) {
+      if (needOwner && isNetworkError(err)) {
         const ok = await checkOwnerPinOffline(req.vendorId, pin);
-        if (ok) { req.resolve(owner); setReq(null); return; }
-        toast.error(ok === false ? 'Wrong PIN' : 'Owner PIN not saved on this phone yet — connect once to use it offline');
-      } else toast.error('Could not check PIN');
-    } finally { setBusy(false); }
-  }, [req]);
+        if (ok) {
+          close(owner);
+          return;
+        }
+        toast.error(
+          ok === false
+            ? 'Wrong PIN'
+            : 'Owner PIN not saved on this phone yet — connect once to use it offline',
+        );
+      } else {
+        toast.error('Could not check PIN');
+      }
+    } finally {
+      setBusy(false);
+    }
+  }, [req, mode, firstPin, code, close]);
+
   if (!req) return null;
+
+  const title =
+    mode === 'reset'
+      ? 'New owner PIN'
+      : mode === 'reset2'
+        ? 'Repeat new PIN'
+        : req.owner
+          ? 'Owner PIN needed'
+          : 'Confirm with your PIN';
+
+  const subtitle =
+    mode === 'reset'
+      ? 'Choose a new 4-digit owner PIN.'
+      : mode === 'reset2'
+        ? 'Enter the same 4 digits again.'
+        : req.owner
+          ? `${req.reason}. Only the owner can approve this.`
+          : `${req.reason}. This is saved with your name and the owner is told.`;
+
   return (
     <div className="fixed inset-0 z-[90] bg-black/75 flex items-center justify-center p-4" role="dialog" aria-label="Confirm with PIN" data-testid="stepup">
-      <div className="w-full max-w-sm bg-[#1A1816] border border-[#3A352E] rounded-2xl p-4">
-        <PinPad title={req.owner ? 'Owner PIN needed' : 'Confirm with your PIN'} subtitle={req.owner ? `${req.reason}. Only the owner can approve this.` : `${req.reason}. This is saved with your name and the owner is told.`} busy={busy}
-          onSubmit={submit} onCancel={() => { req.resolve(null); setReq(null); }} />
+      <div className="w-full max-w-sm bg-[#1A1816] border border-[#3A352E] rounded-2xl p-4 space-y-3">
+        {mode === 'forgot' ? (
+          <div className="space-y-3">
+            <h3 className="text-base font-extrabold text-[#F5F0E8]">Reset owner PIN</h3>
+            <p className="text-xs text-[#9A9184]">Enter the 6-digit code sent to your login email.</p>
+            <input
+              value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              aria-label="6-digit code"
+              data-testid="stepup-reset-code"
+              className="w-full h-12 rounded-xl bg-[#121110] border border-[#3A352E] text-center text-xl tracking-[0.4em] text-[#F5F0E8]"
+            />
+            <button
+              type="button"
+              disabled={code.length !== 6}
+              onClick={() => setMode('reset')}
+              className="w-full min-h-[48px] rounded-xl bg-[#E5B35C] text-[#1A1206] font-bold disabled:opacity-40"
+            >
+              Next
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('enter')}
+              className="w-full min-h-[44px] text-xs text-[#9A9184]"
+            >
+              Back
+            </button>
+          </div>
+        ) : (
+          <>
+            <PinPad
+              title={title}
+              subtitle={subtitle}
+              busy={busy}
+              onSubmit={submit}
+              onCancel={() => close(null)}
+            />
+            {mode === 'enter' && ownerNeeded && (
+              <button
+                type="button"
+                data-testid="stepup-forgot"
+                onClick={startForgot}
+                disabled={busy}
+                className="w-full min-h-[44px] text-xs font-semibold text-[#E5B35C]"
+              >
+                Forgot PIN?
+              </button>
+            )}
+          </>
+        )}
       </div>
     </div>
   );

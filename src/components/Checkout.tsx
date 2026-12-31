@@ -457,6 +457,7 @@ export default function Checkout({
   ): Promise<boolean> => {
     try {
       const cleanPhone = normalizeIndianPhone(phone);
+      const validMobile = normalizeIndianMobile(phone);
       const customerFields = buildCustomerFields(customerName, cookNote);
 
       const orderPayload = {
@@ -465,7 +466,7 @@ export default function Checkout({
           ? `${tableId && tableId !== 'Counter' && tableId !== 'Table-Unknown' ? `${tableId} · ` : ''}Parcel`
           : tableId || 'Counter',
         ...customerFields,
-        customerPhone: requirePhone ? cleanPhone : cleanPhone || '0000000000',
+        customerPhone: requirePhone ? (validMobile || cleanPhone) : (validMobile || '0000000000'),
         paymentMode: finalMode,
         packIt,
         promoCode: appliedPromoCode || undefined,
@@ -501,8 +502,8 @@ export default function Checkout({
       if (customerName.trim()) {
         localStorage.setItem('ou_customer_name', customerName.trim());
       }
-      if (cleanPhone.length === 10) {
-        localStorage.setItem('ou_customer_phone', cleanPhone);
+      if (validMobile) {
+        localStorage.setItem('ou_customer_phone', validMobile);
       }
 
       const verifiedTotal = typeof data.total === 'number' ? data.total : finalTotal;
@@ -566,12 +567,14 @@ export default function Checkout({
     // finalX (Ylist #9): no name box — the token identifies the order (name is asked later, optionally)
 
     const validMobile = normalizeIndianMobile(phone);
-    if ((requirePhone && !validMobile) || (!requirePhone && phone.trim() && !validMobile)) {
-      setFieldErrors({ phone: 'Enter a real 10-digit mobile number (starts with 6, 7, 8 or 9)' });
-      phoneInputRef.current?.focus();
-      phoneInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      return;
-    }
+  if (requirePhone && !validMobile) {
+  const msg = 'Enter a real 10-digit mobile number (starts with 6, 7, 8 or 9)';
+  setFieldErrors({ phone: msg });
+  toast.error(msg);
+  phoneInputRef.current?.focus();
+  phoneInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return;
+}
 
     setFieldErrors({});
     submittingRef.current = true;
@@ -600,7 +603,7 @@ export default function Checkout({
               ? `${tableId && tableId !== 'Counter' && tableId !== 'Table-Unknown' ? `${tableId} · ` : ''}Parcel`
               : tableId || 'Counter',
             ...customerFields,
-            customerPhone: requirePhone ? cleanPhone : cleanPhone || '0000000000',
+            customerPhone: requirePhone ? (validMobile || cleanPhone) : (validMobile || '0000000000'),
             items: buildOrderItemsPayload(),
             promoCode: appliedPromoCode || undefined,
             packIt,
@@ -633,8 +636,8 @@ export default function Checkout({
           if (customerName.trim()) {
             localStorage.setItem('ou_customer_name', customerName.trim());
           }
-          if (cleanPhone.length === 10) {
-            localStorage.setItem('ou_customer_phone', cleanPhone);
+          if (validMobile) {
+            localStorage.setItem('ou_customer_phone', validMobile);
           }
 
           const completedOrder = {
@@ -751,7 +754,7 @@ export default function Checkout({
   };
 
   return (
-    <div className="min-h-screen bg-[#FFFBF5] dark:bg-[#121110] text-[#1C1A17] dark:text-[#F5F0E8] pb-32 font-sans">
+    <div className="min-h-screen bg-[#FFFBF5] dark:bg-[#121110] text-[#1C1A17] dark:text-[#F5F0E8] pb-40 font-sans">
       <div className="max-w-xl mx-auto">
         {/* Top Navigation Bar */}
         <div className="sticky top-0 z-20 bg-[#FFFBF5] dark:bg-[#121110] border-b border-[#E7DED0] dark:border-[#3A352E] px-4 py-2 flex items-center gap-2">
